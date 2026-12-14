@@ -28,6 +28,13 @@ export function decode(raw, address) {
     || (s.review && !string(s.review.title))) throw new Error('Invalid OMP snapshot');
   const short = v => string(v) && v.length <= 120;
   const nullable = v => v === null || short(v);
+  for (const worker of s.workers) {
+    if (!Array.isArray(worker.todos) || worker.todos.length > 32 || !worker.todos.every(task =>
+      short(task?.title) && nullable(task.phase) && ['pending', 'in_progress', 'completed'].includes(task.status))) {
+      delete worker.todos;
+      delete worker.todosOmitted;
+    } else if (!Number.isSafeInteger(worker.todosOmitted) || worker.todosOmitted < 0) worker.todosOmitted = 0;
+  }
   const { runtime, resources, calls } = s;
   if (runtime && (!short(runtime.watch) || !nullable(runtime.omp))) delete s.runtime;
   if (resources && !(Number.isSafeInteger(resources.pid) && resources.pid > 0 && time(resources.at)

@@ -53,6 +53,27 @@ function showRunning(w) {
 }
 const brief = value => typeof value === 'string' ? value.replace(/\s+/g, ' ').slice(0, 120) : null;
 
+function updateTodos(worker, details) {
+  if (details?.uncommitted || !Array.isArray(details?.phases)) return;
+  const buckets = { in_progress: [], pending: [], completed: [] };
+  let total = 0, done = 0;
+  for (const phase of details.phases) {
+    if (!Array.isArray(phase?.tasks)) continue;
+    for (const task of phase.tasks) {
+      const status = task?.status;
+      if (!Object.hasOwn(buckets, status)) continue;
+      total++;
+      if (status === 'completed') done++;
+      if (buckets[status].length < 32) {
+        buckets[status].push({ title: brief(task.content) || 'Untitled task', phase: brief(phase.name), status });
+      }
+    }
+  }
+  worker.todos = [...buckets.in_progress, ...buckets.pending, ...buckets.completed].slice(0, 32);
+  worker.todosOmitted = total - worker.todos.length;
+  worker.progress = total ? { total, done, current: buckets.in_progress[0]?.title ?? null } : null;
+}
+
 export function record(data, event, ctx, now) {
   const { id, kind, parentId } = ctx.agent;
   data.calls ??= [];
@@ -128,11 +149,7 @@ export function record(data, event, ctx, now) {
         retainCall(data, ended);
       }
       const details = event.result?.details;
-      if (event.toolName === 'todo' && !event.isError && !details?.uncommitted && Array.isArray(details?.phases)) {
-        const tasks = details.phases.flatMap(p => p.tasks).filter(x => x.status !== 'abandoned');
-        w.progress = tasks.length ? { total: tasks.length, done: tasks.filter(x => x.status === 'completed').length,
-          current: brief(tasks.find(x => x.status === 'in_progress')?.content) } : null;
-      }
+      if (event.toolName === 'todo' && !event.isError) updateTodos(w, details);
       emit(event.isError ? 'error' : 'result', event.toolName);
       running.get(w).delete(event.toolCallId);
       showRunning(w);
@@ -166,7 +183,7 @@ export function record(data, event, ctx, now) {
   if (data.review && kind === 'main') { w.status = 'blocked'; w.ended = null; }
 }
 
-const WATCH_VERSION = '1.1.0';
+const WATCH_VERSION = '1.2.0';
 
 export function createSampler() {
   let previous;
