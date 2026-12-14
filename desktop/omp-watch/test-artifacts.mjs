@@ -76,6 +76,30 @@ function pdf() {
   output += `xref\n0 ${objects.length + 1}\n0000000000 65535 f \n${offsets.slice(1).map(value => `${String(value).padStart(10, '0')} 00000 n \n`).join('')}trailer\n<< /Size ${objects.length + 1} /Root 1 0 R >>\nstartxref\n${offset}\n%%EOF\n`;
   return output;
 }
+function photoPdf(width, height, gray = false) {
+  const pixels = Buffer.alloc(width * height * (gray ? 1 : 3));
+  let seed = 1;
+  for (let i = 0; i < pixels.length; i++) {
+    seed ^= seed << 13; seed ^= seed >>> 17; seed ^= seed << 5;
+    pixels[i] = seed >>> 24;
+  }
+  const image = deflateSync(pixels), stream = `q ${width} 0 0 ${height} 0 0 cm /Photo Do Q`;
+  const objects = [
+    Buffer.from('<< /Type /Catalog /Pages 2 0 R >>'),
+    Buffer.from('<< /Type /Pages /Kids [3 0 R] /Count 1 >>'),
+    Buffer.from(`<< /Type /Page /Parent 2 0 R /MediaBox [0 0 ${width} ${height}] /Resources << /XObject << /Photo 4 0 R >> >> /Contents 5 0 R >>`),
+    Buffer.concat([Buffer.from(`<< /Type /XObject /Subtype /Image /Width ${width} /Height ${height} /ColorSpace /Device${gray ? 'Gray' : 'RGB'} /BitsPerComponent 8 /Filter /FlateDecode /Length ${image.length} >>\nstream\n`), image, Buffer.from('\nendstream')]),
+    Buffer.from(`<< /Length ${stream.length} >>\nstream\n${stream}\nendstream`),
+  ];
+  const parts = [Buffer.from('%PDF-1.4\n')], offsets = [];
+  for (const [index, object] of objects.entries()) {
+    offsets.push(parts.reduce((size, part) => size + part.length, 0));
+    parts.push(Buffer.from(`${index + 1} 0 obj\n`), object, Buffer.from('\nendobj\n'));
+  }
+  const xref = parts.reduce((size, part) => size + part.length, 0);
+  parts.push(Buffer.from(`xref\n0 6\n0000000000 65535 f \n${offsets.map(offset => `${String(offset).padStart(10, '0')} 00000 n \n`).join('')}trailer\n<< /Size 6 /Root 1 0 R >>\nstartxref\n${xref}\n%%EOF\n`));
+  return Buffer.concat(parts);
+}
 try {
   writeFileSync(join(fixture, 'chart.png'), png());
   // A real baseline JPEG. Its embedded table segments are parsed before handing it to Herdr.
@@ -91,6 +115,9 @@ try {
   writeFileSync(join(fixture, 'oversize.md'), 'x'.repeat(131073));
   writeFileSync(join(fixture, 'oversize.png'), Buffer.alloc(2097153));
   writeFileSync(join(fixture, 'giant.png'), png(8193, 1));
+  writeFileSync(join(fixture, 'offscreen.svg'), `<svg viewBox="0 0 600 400">${'<ellipse cx="-300000" cy="-300000" rx="81000" ry="81000"/>'.repeat(12)}</svg>`);
+  writeFileSync(join(fixture, 'crossing.svg'), '<svg viewBox="0 0 600 400"><line x1="-3000" y1="200" x2="3000" y2="200"/></svg>');
+  writeFileSync(join(fixture, 'excessive-segment.svg'), '<svg viewBox="0 0 1 1"><line x1="-1000000" y1="0" x2="1000000" y2="0"/></svg>');
   writeFileSync(join(fixture, 'entity.svg'), '<!DOCTYPE svg [<!ENTITY x "unsafe">]><svg>&x;</svg>');
   writeFileSync(join(fixture, '.env.md'), 'NEVER DISPLAY');
   mkdirSync(join(fixture, 'sub')); writeFileSync(join(fixture, 'sub', 'child.md'), '# Scoped child');
@@ -110,10 +137,52 @@ try {
   let shown = await open(view, 'chart.png');
   assert(shown.includes('IMAGE png')); assert.deepEqual(view.previews.at(-1).data, png());
   shown = await open(view, 'photo.jpg'); assert(shown.includes('IMAGE jpg')); assert.deepEqual(view.previews.at(-1).data, jpeg);
+  for (const trailer of [Buffer.alloc(16), Buffer.from('motion photo payload\xff\xd9')]) {
+    writeFileSync(join(fixture, 'padded.jpg'), Buffer.concat([jpeg, trailer]));
+    shown = await open(view, 'padded.jpg');
+    assert(shown.includes('IMAGE jpg'), shown);
+    assert.deepEqual(view.previews.at(-1).data, jpeg, 'Only JPEG bytes through the real EOI reach the preview');
+  }
+  const comment = Buffer.from([0xff, 0xfe, 0, 8, 0xff, 0xd9, 0xff, 0xda, 0xff, 0xd8]);
+  const commented = Buffer.concat([jpeg.subarray(0, 2), comment, jpeg.subarray(2)]);
+  writeFileSync(join(fixture, 'commented.jpg'), Buffer.concat([commented, Buffer.alloc(8)]));
+  shown = await open(view, 'commented.jpg'); assert(shown.includes('IMAGE jpg'), shown);
+  assert.deepEqual(view.previews.at(-1).data, commented, 'Markers inside a segment body do not end the JPEG');
+  const scanAt = jpeg.indexOf(Buffer.from([0xff, 0xda]));
+  const scanDataAt = scanAt + 2 + jpeg.readUInt16BE(scanAt + 2);
+  for (const invalid of [
+    jpeg.subarray(0, -2),
+    commented.subarray(0, -2),
+    jpeg.subarray(0, scanAt + 3),
+    Buffer.concat([jpeg.subarray(0, scanDataAt - 1), jpeg.subarray(-2)]),
+    Buffer.concat([jpeg.subarray(0, scanAt), Buffer.from([0xff, 0xfe, 0, 16, 0xff, 0xd9])]),
+    Buffer.concat([jpeg.subarray(0, scanDataAt), Buffer.from([0xff])]),
+  ]) {
+    writeFileSync(join(fixture, 'truncated.jpg'), invalid);
+    const previews = view.previews.length;
+    shown = await open(view, 'truncated.jpg');
+    assert(shown.includes('Invalid JPEG'), shown); assert(!view.media);
+    assert.equal(view.previews.length, previews, 'Truncated JPEGs never reach the preview');
+  }
   shown = await open(view, 'readme.md'); assert(shown.includes('# Generated report')); assert(shown.includes('Inert Markdown text')); assert(!view.media);
   shown = await open(view, 'page.html'); assert(shown.includes('Safe heading')); assert(shown.includes('Visible & inert')); assert(shown.includes('Link label only'));
   assert(!shown.includes('BAD_SCRIPT') && !shown.includes('BAD_FRAME') && !shown.includes('https://example.invalid'));
   find(artifacts(view), 'artifacts-source').action(cx); shown = labels(artifacts(view)); assert(shown.includes('<script>BAD_SCRIPT</script>'), 'Source is plain GPUI text');
+  const hiddenHTML = '<title>BAD_TITLE</title><script>BAD_SCRIPT</script><style>BAD_STYLE</style><template><div>BAD_TEMPLATE</div></template>';
+  for (const [name, html, expected] of [
+    ['explicit-head', `<html><head>${hiddenHTML}</head><body><p>Visible &amp; inert</p></body></html>`, 'Visible & inert'],
+    ['implicit-head-body', `<html><head><meta charset="utf-8">${hiddenHTML}<body><p>Visible body</p></body></html>`, 'Visible body'],
+    ['implicit-head-paragraph', `<html><head>${hiddenHTML}<p>Visible paragraph</p></html>`, 'Visible paragraph'],
+    ['implicit-head-text', `<html><head>${hiddenHTML}Visible direct text</html>`, 'Visible direct text'],
+    ['fragment-title', `${hiddenHTML}<p>Visible fragment</p>`, 'Visible fragment'],
+    ['hidden-head-close', '<head><template></head><body>BAD_TEMPLATE</body></template><iframe><body>BAD_FRAME</body></iframe><p>Visible after hidden content</p>', 'Visible after hidden content'],
+  ]) {
+    writeFileSync(join(fixture, `${name}.html`), html);
+    shown = await open(view, `${name}.html`);
+    assert.equal(view.state.artifact?.text.trim(), expected, `${name} preserves only visible body text`);
+    assert(shown.includes(expected) && !/BAD_(TITLE|SCRIPT|STYLE|TEMPLATE|FRAME)/.test(shown), `${name} stays inert`);
+    assert(!view.media, `${name} renders as plain text`);
+  }
   shown = await open(view, 'diagram.svg'); assert(shown.includes('rect x=10 y=10 width=80 height=40')); assert(shown.includes('text x=20 y=35 | Start'));
   assert(shown.includes('line x1=90 y1=30 x2=150 y2=30')); assert(!shown.includes('BAD_SCRIPT') && !shown.includes('https://example.invalid'));
   assert(shown.includes('IMAGE png'), 'SVG has a real inert geometry thumbnail');
@@ -127,6 +196,21 @@ try {
   }
   const raster = inflateSync(Buffer.concat(idat));
   assert(raster.some((value, index) => index % 1801 !== 0 && value !== 255), 'The diagram geometry produces nonwhite pixels, not an empty image');
+  shown = await open(view, 'offscreen.svg');
+  assert(shown.includes('SVG geometry exceeds the safe limit.'), 'Offscreen raster steps consume the same work budget as visible steps');
+  assert(!view.media, 'Excessive offscreen work does not publish a thumbnail');
+  shown = await open(view, 'excessive-segment.svg');
+  assert(shown.includes('SVG geometry exceeds the safe limit.'), 'A single excessive segment is rejected before raster walking');
+  shown = await open(view, 'crossing.svg');
+  assert(shown.includes('IMAGE png'), 'A long segment crossing the canvas remains visible');
+  const crossing = view.previews.at(-1).data, crossingIdat = [];
+  for (let at = 8; at < crossing.length;) {
+    const length = crossing.readUInt32BE(at);
+    if (crossing.subarray(at + 4, at + 8).toString() === 'IDAT') crossingIdat.push(crossing.subarray(at + 8, at + 8 + length));
+    at += length + 12;
+  }
+  const crossingRaster = inflateSync(Buffer.concat(crossingIdat));
+  assert.deepEqual(crossingRaster.subarray(200 * 1801 + 1 + 100 * 3, 200 * 1801 + 1 + 100 * 3 + 3), Buffer.from([0x35, 0x65, 0x95]), 'The visible part of a long segment is not silently dropped');
   shown = await open(view, 'document.pdf');
   const converter = ['/usr/bin/pdftoppm', '/opt/homebrew/bin/pdftoppm', '/usr/local/bin/pdftoppm'].some(existsSync);
   if (converter) {
@@ -134,7 +218,19 @@ try {
     assert.equal(view.previews.at(-1).data.subarray(0, 8).toString('hex'), '89504e470d0a1a0a');
     find(artifacts(view), 'artifacts-page-next').action(cx); await settle(); shown = labels(artifacts(view));
     assert(shown.includes('PDF page 2') && shown.includes('IMAGE png'));
-    shown = await open(view, 'document.pdf', '999'); assert(shown.includes('Cannot render this PDF page.'));
+    for (const [name, width, height, gray] of [['scan.pdf', 600, 800, true], ['square-photo.pdf', 800, 800, false]]) {
+      const document = photoPdf(width, height, gray);
+      assert(document.length <= 2097152, `${name} fits the input limit`);
+      writeFileSync(join(fixture, name), document);
+      shown = await open(view, name);
+      assert(shown.includes('PDF page 1') && shown.includes('IMAGE png'), `${name}: ${shown}`);
+      const rendered = view.previews.at(-1).data;
+      assert(rendered.length <= 2097152, `${name} fits the output limit`);
+      assert(rendered.readUInt32BE(16) <= 800 && rendered.readUInt32BE(20) <= 800, `${name} uses a bounded raster`);
+    }
+    shown = await open(view, 'document.pdf', '999'); assert(shown.includes('Cannot render PDF page 999') && shown.includes('page exists'), shown);
+    writeFileSync(join(fixture, 'damaged.pdf'), '%PDF-1.4\nbroken');
+    shown = await open(view, 'damaged.pdf'); assert(shown.includes('damaged or password-protected'), shown);
   } else { assert(shown.includes('PDF preview needs pdftoppm')); console.log('SKIP: real PDF raster preview because pdftoppm is not installed; missing-tool behavior covered'); }
   for (const path of ['../chart.png', '/chart.png', 'sub/../chart.png', 'sub//child.md', 'sub\\child.md', '.env.md', 'api-token.md', 'no.txt']) {
     const before = commands.length; await open(view, path); assert.equal(commands.length, before, `Unsafe/unsupported path ${path} does not reach the host`);

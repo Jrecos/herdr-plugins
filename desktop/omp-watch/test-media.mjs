@@ -41,11 +41,30 @@ sys.stdout.buffer.write(b'\x89PNG\r\n\x1a\n'+chunk(b'IHDR',struct.pack('>2I5B',1
   assert.equal(await preview(state, data, 'jpg'), false);
   assert.equal(await preview(state, 'AAAA', 'png'), false);
   assert.equal(await preview(state, data + 'A'.repeat(300000), 'png'), false);
+  for (const [w, h, accepted] of [[4096,4096,true], [4096,4097,false], [8192,1,true], [8193,1,false], [1,8192,true], [1,8193,false]]) {
+    const fixture = spawnSync('python3', ['-I', '-c', String.raw`
+import struct,sys,zlib
+w,h=map(int,sys.argv[1:])
+chunk=lambda t,b:struct.pack('>I',len(b))+t+b+struct.pack('>I',zlib.crc32(t+b))
+row=b'\x00'+bytes((w+7)//8)
+sys.stdout.buffer.write(b'\x89PNG\r\n\x1a\n'+chunk(b'IHDR',struct.pack('>2I5B',w,h,1,0,0,0,0))+chunk(b'IDAT',zlib.compress(row*h))+chunk(b'IEND',b''))`, String(w), String(h)]);
+    assert.equal(fixture.status, 0);
+    assert.equal(await preview(state, fixture.stdout.toString('base64'), 'png'), accepted, `${w}x${h} preview`);
+    if (accepted) {
+      assert.deepEqual([state.media.w, state.media.h], [w,h]);
+      const decoded = readFileSync(join(root, state.media.path));
+      assert.deepEqual([decoded.readUInt32BE(16), decoded.readUInt32BE(20)], [w,h]);
+    } else {
+      assert.equal(state.media, null);
+    }
+    await clearPreview(state);
+    assert.deepEqual(readdirSync(root), []);
+  }
   intercept = () => clearPreview(state);
   assert.equal(await preview(state, data, 'png'), false);
   assert.equal(previewRow(state, 500), null);
   assert.deepEqual(readdirSync(root), []);
-  console.log('PASS: large raster, private files, wrong type, invalid input, size, cancellation and cleanup');
+  console.log('PASS: large raster, private files, wrong type, invalid input, byte and pixel limits, cancellation and cleanup');
 } finally {
   rmSync(root, {recursive: true, force: true});
 }

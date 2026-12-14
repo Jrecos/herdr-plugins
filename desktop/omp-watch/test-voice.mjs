@@ -108,11 +108,53 @@ try {
   await click('voice-load');
   assert.equal(state.input.value(), 'A sample response.\n'); assert.equal(state.reviewed, null);
   assert.equal(executions.length, 0, 'loading output never speaks');
+  const cells = text => [...text].map(text => ({ text: text === ' ' ? '' : text, wide: text === '界' }));
+  rowsHook = () => ({ total: 4, rows: [
+    { cells: cells('  git status    '), wrapped: false },
+    { cells: cells('    first  '), wrapped: true },
+    { cells: cells('next 界 word    '), wrapped: false },
+    { cells: cells('  last  line    '), wrapped: false },
+  ] });
+  await click('voice-load');
+  const visible = '  git status\n    first  next 界 word\n  last  line\n';
+  assert.equal(state.input.value(), visible, 'empty cells preserve indentation and interior blanks without terminal padding or extra wide-character spaces');
+  click('voice-review'); render();
+  await click('voice-copy');
+  assert.equal(copied.at(-1), visible, 'reviewed clipboard keeps the visible multiline spacing');
+  await click('voice-speak');
+  assert.equal(writes.at(-1).text, visible, 'speech stages the same visible multiline spacing');
+  rowsHook = () => ({ total: 2, rows: [
+    { cells: cells('x'.repeat(1198) + '    '), wrapped: true },
+    { cells: cells('not included'), wrapped: false },
+  ] });
+  await click('voice-load');
+  assert.equal(state.input.value(), 'x'.repeat(1198) + '  ', 'wrapped blank cells count toward the text bound');
+  rowsHook = () => ({ total: 2, rows: [
+    { cells: cells('x'.repeat(1198) + '    '), wrapped: false },
+    { cells: cells('end'), wrapped: false },
+  ] });
+  await click('voice-load');
+  assert.equal(state.input.value(), 'x'.repeat(1198) + '\ne', 'unwrapped padding does not consume the text bound');
+  for (const grapheme of ['\u{1f680}', 'e\u0301', '\u{1f469}\u200d\u{1f4bb}']) {
+    const prefix = 'x'.repeat(1198) + ' ';
+    rowsHook = () => ({ total: 2, rows: [
+      { cells: cells(prefix), wrapped: true },
+      { cells: [{text: grapheme, wide: true}, {text: 'z'}], wrapped: false },
+    ] });
+    await click('voice-load');
+    assert.equal(state.input.value(), prefix, 'Stop before a partial grapheme without skipping ahead');
+    click('voice-review'); render();
+    await click('voice-copy');
+    assert.equal(copied.at(-1), prefix);
+    await click('voice-speak');
+    assert.equal(writes.at(-1).text, prefix);
+  }
   rowsHook = (address, from, count) => {
     assert.equal(address, selected.address);
     if (!count) return { total: 500, rows: [] };
     assert.equal(from, 476); assert.equal(count, 24);
-    return { total: 500, rows: Array.from({ length: 30 }, () => ({ cells: [{ text: 'x'.repeat(10000) }], wrapped: false })) };
+    const longRow = { cells: cells('x'.repeat(10000)), wrapped: false };
+    return { total: 500, rows: Array(30).fill(longRow) };
   };
   await click('voice-load'); assert.equal(state.input.value().length, 1200);
   rowsHook = () => null; await click('voice-load'); assert.match(state.notice, /No attached terminal view/);
