@@ -1,6 +1,6 @@
 import { View, div } from 'gpui-kit';
 import { h_flex, v_flex } from 'gpui-base';
-import { agents, checking, closeOverlay, home, nextCommand, props, readTextFile, run, terminals, window } from 'herdr';
+import { agents, checking, closeOverlay, exec, home, machines, nextCommand, props, readTextFile, run, terminals, window } from 'herdr';
 import { progress } from './progress.js';
 import { inbox } from './inbox.js';
 import { inspector } from './inspector.js';
@@ -8,8 +8,19 @@ import { timeline } from './timeline.js';
 import { usage } from './usage.js';
 import { plan } from './plan.js';
 import { source, decode } from './snapshot.js';
+import { cards } from './cards.js';
+import { radar } from './radar.js';
+import { fleet } from './fleet.js';
+import { resources } from './resources.js';
 
-const tabs = { Progress: progress, Inbox: inbox, Inspector: inspector, Timeline: timeline, Usage: usage, Plans: plan };
+const tabs = { Progress: progress, Inbox: inbox, Radar: radar, Fleet: fleet, Resources: resources,
+  Cards: cards, Inspector: inspector, Timeline: timeline, Usage: usage, Plans: plan };
+const inventory = `bin="$HOME/.local/bin/omp"
+if [ ! -x "$bin" ]; then bin=$(command -v omp) || bin=; fi
+if [ -n "$bin" ]; then "$bin" --version 2>/dev/null; fi
+printf '\\nwatch:'
+file="$HOME/.omp/agent/extensions/herdr-watch.js"
+if [ -r "$file" ]; then sed -n "s/^const WATCH_VERSION = '\\\\([^']*\\\\)';$/\\\\1/p" "$file"; else echo absent; fi`;
 const t = {
   background: '#08090a', popover: '#16181c', border: '#303339', foreground: '#d5d7dc', muted: '#a9afb8',
   dim: '#9096a1', hover: '#292e36', selected: '#233545', raised: '#191c21', working: '#e2b04a',
@@ -24,6 +35,8 @@ export default class Watch extends View {
     this.views = {};
     this.cache = new Map();
     this.pending = new Set();
+    this.installs = new Map();
+    this.probing = new Map();
     if (checking()) return;
     this.load(cx);
     cx.timer.every(2000, cx => { if (window()?.visible) this.load(cx); });
@@ -31,9 +44,44 @@ export default class Watch extends View {
       for (;;) {
         const command = await nextCommand();
         const tab = Object.keys(tabs).find(name => name.toLowerCase() === command);
-        if (tab) { this.tab = tab; this.picking = false; cx.notify(); }
+        if (tab) this.show(tab, cx);
       }
     });
+  }
+
+  show(tab, cx) {
+    this.tab = tab;
+    this.picking = false;
+    if (tab === 'Fleet') this.inspectMachines(cx);
+    cx.notify();
+  }
+
+  inspectMachines(cx) {
+    const ready = new Set(machines().filter(m => m.layout === 'ready').map(m => m.name));
+    for (const name of this.installs.keys()) if (!ready.has(name)) this.installs.delete(name);
+    for (const name of this.probing.keys()) if (!ready.has(name)) this.probing.set(name, false);
+    if (this.tab !== 'Fleet') return;
+    for (const name of ready) {
+      const last = this.installs.get(name);
+      if (this.probing.has(name) || (last && Date.now() - last.at < 60000)) continue;
+      this.probing.set(name, true);
+      cx.spawn(async cx => {
+        try {
+          const { code, stdout } = await exec('sh', ['-c', inventory], { on: name, timeout: 6000 });
+          if (!this.probing.get(name)) return;
+          if (code !== 0) throw new Error();
+          const omp = /^omp\/([\w.+-]{1,64})$/m.exec(stdout)?.[1] ?? null;
+          const watch = /^watch:([\w.+-]{1,64})$/m.exec(stdout)?.[1] ?? null;
+          this.installs.set(name, { omp, watch, at: Date.now() });
+        } catch {
+          if (!this.probing.get(name)) return;
+          this.installs.set(name, { omp: null, watch: null, at: Date.now(), error: 'Version check failed' });
+        } finally {
+          this.probing.delete(name);
+          this.redraw(cx);
+        }
+      });
+    }
   }
 
   redraw(cx) {
@@ -46,6 +94,7 @@ export default class Watch extends View {
   }
 
   load(cx) {
+    if (this.tab === 'Fleet' || this.installs.size || this.probing.size) this.inspectMachines(cx);
     const live = new Set();
     const now = Date.now();
     const statuses = new Map(agents().map(a => [a.address, a.status]));
@@ -96,9 +145,14 @@ export default class Watch extends View {
       const snapshot = stale ? null : data || null;
       const title = [a?.space_name, term.name || a?.title || term.title || term.template].filter(Boolean).join(' / ');
       const status = snapshot?.review || snapshot?.workers.some(w => !w.parent && w.status === 'blocked')
-        ? 'blocked' : a?.status || term.status || 'idle';
+        ? 'blocked' : a?.status || term.status || snapshot?.workers.find(w => !w.parent)?.status || 'idle';
       const reason = !file ? 'No OMP feed' : stale ? 'Stale OMP feed' : cached?.reason ?? 'Reading snapshot';
-      sessions.push({address, title, status, parent, snapshot, reason: snapshot ? null : reason, since: a?.since ?? term.status_ms ?? null});
+      const machine = address.includes('/') ? address.split('/')[0] : null;
+      const app = a?.app || term.report?.app;
+      const omp = app ? app === 'omp' : term.program?.key === 'omp' || Boolean(snapshot || (file && term.program?.agent !== false));
+      if (!omp && !a && !term.report && !term.program?.agent) continue;
+      sessions.push({address, title, status, parent, snapshot, reason: snapshot ? null : reason, since: a?.since ?? term.status_ms ?? null,
+        machine, omp, updated: data?.updated ?? null, feed: file?.path ?? null});
     }
     const rank = s => s.status === 'blocked' || s.snapshot?.review ? 0 : s.snapshot ? 1 : s.status === 'working' ? 2 : 3;
     sessions.sort((a, b) => rank(a) - rank(b));
@@ -106,14 +160,16 @@ export default class Watch extends View {
     if (selected?.address !== this.address) this.address = selected?.snapshot ? selected.address : undefined;
     const button = (id, label, fn, active = false) => div().id(id).cursor_pointer().flex_none().px(9).py(5).rounded(5)
       .bg(active ? t.selected : t.popover).text_color(active ? t.accent : t.foreground).hover(el => el.bg(t.hover))
-      .on_click((_, cx) => { fn(); cx.notify(); }).child(label);
+      .on_click((_, cx) => { fn(cx); cx.notify(); }).child(label);
     const select = address => { this.address = address; this.picking = false; if (this.tab !== 'Plans') this.tab = 'Inspector'; };
     const peek = address => {
       if (!terminals().some(term => term.address === address && term.state === 'live')) return;
       closeOverlay(props().overlay);
       run('terminal.peek', {terminal: address});
     };
-    const ui = { t, now, sessions, selected, select, peek, button, text, age, state: this.views[this.tab] ??= {} };
+    const openTab = (tab, address) => { this.address = address; this.tab = tab; this.picking = false; };
+    const ui = { t, now, sessions, selected, select, peek, button, text, age, openTab,
+      machines: this.tab === 'Fleet' ? machines() : [], installs: this.installs, state: this.views[this.tab] ??= {} };
     const rows = this.picking ? sessions.map(s => button(`pick-${s.address}`, `${s.address}  ${s.title.slice(0, 66)}`, () => {
       this.address = s.address; this.picking = false;
     }, s === selected)) : tabs[this.tab](ui);
@@ -123,9 +179,8 @@ export default class Watch extends View {
         .child(button('sessions', selected ? `${selected.address} ▾` : 'Sessions', () => { this.picking = !this.picking; }, this.picking))
         .child(text(selected ? selected.title || 'Untitled session' : 'No active agent', t.muted).flex_1())
         .child(button('close', 'Close', () => closeOverlay(props().overlay))))
-      .child(h_flex().gap(5).flex_none().children(Object.keys(tabs).map(tab => button(`tab-${tab}`, tab, () => {
-        this.tab = tab; this.picking = false;
-      }, this.tab === tab && !this.picking))))
+      .child(h_flex().gap(5).flex_none().flex_wrap().children(Object.keys(tabs).map(tab =>
+        button(`tab-${tab}`, tab, cx => this.show(tab, cx), this.tab === tab && !this.picking))))
       .child(v_flex().id(`watch-${this.picking ? 'sessions' : this.tab}`).flex_1().min_h(0).gap(8).pr(8)
         .overflow_y_scrollbar().mode('always').children(rows.map(row => row.flex_none())));
   }
