@@ -14,9 +14,10 @@ const element = new Proxy({}, { get: (_, method) => value => {
   return element;
 } });
 mock.module('gpui-kit', () => ({ View: class {}, div: () => element }));
-mock.module('gpui-base', () => ({ h_flex: () => element, v_flex: () => element }));
+mock.module('gpui-base', () => ({ h_flex: () => element, v_flex: () => element, Input: {}, InputState: {} }));
 mock.module('herdr', () => ({
   agents: () => [], terminals: () => terms, home: () => '/home/demo', checking: () => true,
+  hc: assert.fail, knownAgents: assert.fail,
   closeOverlay() {}, nextCommand() {}, props() {}, run() {}, window() {},
   machines: () => [{name: null, layout: 'ready'}, {name: 'relay', layout: relayLayout}, {name: 'offline', layout: 'unavailable'}],
   async exec(cmd, args, opts) {
@@ -34,7 +35,10 @@ const { default: Watch } = await import('./main.js');
 const watch = new Watch();
 const cx = { spawn: fn => tasks.push(fn(cx)), timer: { after: (_, fn) => timers.push(fn) }, notify: () => watch.render() };
 watch.init({}, cx);
+watch.views.Spawn = {source: 'previous-session'};
 watch.tab = 'Inspector';
+watch.render();
+assert.equal(watch.views.Spawn.source, null);
 async function poll(seconds) {
   setSystemTime(new Date(1700000000000 + seconds * 1000));
   reads.length = labels.length = 0;

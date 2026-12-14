@@ -29,6 +29,30 @@ send('tool_execution_end', {...todo, result: {details: {phases: [{tasks: [
   {status: 'completed', content: 'One'}, {status: 'in_progress', content: 'Two'}, {status: 'abandoned', content: 'Three'},
 ]}]}}});
 assert.deepEqual(root.progress, {done: 1, total: 2, current: 'Two'});
+assert.deepEqual(root.todos, [
+  {title: 'Two', status: 'in_progress', phase: null},
+  {title: 'One', status: 'completed', phase: null},
+]);
+const boardData = { version: 1, terminal: 't9', session: 'sample', updated: Date.now(), workers: [], events: [] };
+const publishTodos = (phases, extra = {}) => record(boardData, { type: 'tool_execution_end', toolName: 'todo',
+  result: { details: { phases, ...extra } } }, ctx, boardData.updated);
+publishTodos([{ name: 'Release', tasks: [
+  ...Array.from({length: 35}, (_, i) => ({content: `Check ${i}`, status: 'completed'})),
+  {content: 'Publish build', status: 'pending'}, {content: 'Validate build', status: 'in_progress'},
+]}]);
+publishTodos([], {uncommitted: true});
+const boardWorker = () => decode(JSON.stringify(boardData), 'relay/t9').workers[0];
+assert.equal(boardWorker().todosOmitted, 5);
+assert.deepEqual(boardWorker().todos.slice(0, 2).map(t => [t.phase, t.title]), [
+  ['Release', 'Validate build'], ['Release', 'Publish build'],
+]);
+assert.deepEqual(boardWorker().progress, {total: 37, done: 35, current: 'Validate build'});
+boardData.workers[0].todos[0].status = 'wrong';
+assert.equal(boardWorker().todos, undefined);
+assert.equal(boardWorker().progress.total, 37);
+publishTodos([]);
+assert.deepEqual(boardWorker().todos, []);
+assert.equal(boardWorker().progress, null);
 assert.equal(root.status, 'blocked');
 assert.equal(root.tool, 'ask');
 send('agent_end', {messages: [{role: 'assistant', stopReason: 'error'}]}, child);
