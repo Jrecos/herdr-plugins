@@ -90,6 +90,12 @@ flowchart LR
 
 The extension keeps a bounded summary on the machine running OMP. The desktop reads it through Herdr. There is no extra web service. **Plans** opens OMP's own review screen for section and line comments. The panel never approves a plan for you.
 
+### Run a group without sharing a checkout
+
+Use [Board, Spawn and Handoff](desktop/omp-watch/README.md#coordinate-work-across-sessions) to track workers, launch a group from a single Git commit and pass a reviewed brief to another session.
+
+![Board with a fictional release checklist and QA tasks](assets/board.png)
+
 ### Find the session that needs you
 
 Start with [Radar](desktop/omp-watch/README.md#investigate-a-running-session) to spot repeated failures and quiet workers across machines. Open **Cards** to inspect the tool calls. **Resources** ranks OMP processes by CPU or memory. **Fleet** compares loaded versions with the default installation on each machine.
@@ -117,6 +123,9 @@ bun desktop/omp-watch/test-cards.mjs
 bun desktop/omp-watch/test-radar.mjs
 bun desktop/omp-watch/test-fleet.mjs
 bun desktop/omp-watch/test-resources.mjs
+bun desktop/omp-watch/test-board.mjs
+bun desktop/omp-watch/test-spawn.mjs
+bun desktop/omp-watch/test-handoff.mjs
 node desktop/agents-plus/test-agents.mjs
 node desktop/files-md/test-files-md.mjs
 node desktop/files-menu/test-paths.mjs

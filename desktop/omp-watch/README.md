@@ -2,7 +2,7 @@
 
 # OMP Watch
 
-Watch OMP sessions and their in-process workers in a Herdr.app dialog. The desktop mod reads version 1 JSON snapshots from the companion OMP extension. It does not send answers, edit plans, or approve work.
+Track OMP sessions and workers, launch independent agents and prepare handoffs in a Herdr.app dialog. The desktop mod reads version 1 JSON snapshots from the companion OMP extension. Only **Spawn** starts new agents. Watch never approves plans or answers prompts for you.
 
 ![Example of a parent waiting for input after both workers finished](../../assets/inspector.png)
 
@@ -74,6 +74,23 @@ If your Herdr CLI is not on `PATH`, use your installation's Herdr executable ins
 
 Use the session selector to switch feeds. A local terminal such as `t1` and a remote terminal such as `relay/t1` are separate sources. If the chosen terminal closes, the selection falls back to a live feed. **Close** dismisses the dialog.
 
+### Coordinate work across sessions
+
+**Board** groups workers into Waiting, Working, Review and Done. Switch between all sessions and the selected session. Board reads OMP's committed todo updates, not a separate task file. It does not move tasks or mark them complete. Watch 1.2.0 retains up to 32 task titles per worker, with active tasks before pending and completed tasks. Progress counts cover the full list. A session that hasn't reported a todo update has no task list to reconstruct.
+
+**Spawn** starts independent OMP agents on the selected terminal's machine. Use a trusted Git repository with an existing commit. Git needs permission to create branches and sibling directories. The target OMP must support `--goal` and `--thinking`. The Watch extension uses `hc` on that machine to label each new terminal.
+
+1. Select a source session and choose **Set up group**. Pick **Build + review** for implementation and an independent review of the baseline, or **Investigate** for three separate analyses.
+2. Enter a goal. Leave the model blank for the target's default or enter `provider/model`. Choose the reasoning effort.
+3. Choose **Preview group**. Check the machine, project, commit, model, roles and worktree paths. Only the committed tree is shared. The reviewer does **not** see the builder's uncommitted changes.
+4. Launch only if the preview matches your intent. Each role starts working immediately in its own branch and worktree. Model charges can apply. Instructions to a role do not enforce read-only access.
+
+Keep secrets out of goals. They travel in command arguments and can appear in process listings. If a launch stops partway, check the listed worktrees and `hc ls --all` before trying again. Watch does not merge, push, delete worktrees or automatically retry a failed launch. Use `git worktree list` to locate the checkouts.
+
+**Handoff** prepares a brief for a different OMP session. Select **Start clean handoff** to discard the previous draft and choose a receiver. Enter a summary and next action. Add decisions and paths as needed. Review the exact text, including unfinished tasks, before copying. File basenames are opt-in hints, not verified paths. Cross-machine handoffs do not copy files or grant access to a repository.
+
+**Copy & open target** replaces the system clipboard and opens the receiving terminal. Check the destination and its current prompt before you paste. You decide whether to submit. Other apps may read the clipboard.
+
 ### Investigate a running session
 
 | View | What to look for |
@@ -118,6 +135,9 @@ bun desktop/omp-watch/test-cards.mjs
 bun desktop/omp-watch/test-radar.mjs
 bun desktop/omp-watch/test-fleet.mjs
 bun desktop/omp-watch/test-resources.mjs
+bun desktop/omp-watch/test-board.mjs
+bun desktop/omp-watch/test-spawn.mjs
+bun desktop/omp-watch/test-handoff.mjs
 ```
 
 With Herdr.app installed, check the installed mod.
