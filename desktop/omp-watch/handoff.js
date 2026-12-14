@@ -1,6 +1,7 @@
 import { div } from 'gpui-kit';
 import { h_flex, v_flex, Input, InputState } from 'gpui-base';
-import { terminals } from 'herdr';
+import { home, readTextFile, terminals } from 'herdr';
+import { source as feedSource, decode } from './snapshot.js';
 
 const fields = [
   ['summary', 'Summary', 'What the receiver needs to know', 800],
@@ -146,22 +147,57 @@ export function handoff(ui) {
     rows.push(ui.text(`Exact plain text preview · ${preview.text.length}/7000 characters`, t.accent));
     rows.push(v_flex().w_full().gap(2).p(10).rounded(6).bg(t.raised).children(
       preview.text.split('\n').map(part => div().w_full().whitespace_normal().text_size(12).child(part || ' '))));
-    rows.push(ui.button('handoff-copy-open', 'Copy & open target', cx => {
-      const pair = resolve();
-      const live = terminals();
-      if (!pair || state.preview !== preview || identity(pair.from) !== preview.source || identity(pair.to) !== preview.target
-        || !live.some(s => s.address === pair.from.address && s.state === 'live')
-        || !live.some(s => s.address === pair.to.address && s.state === 'live')
-        || transfer(state, pair.from, pair.to) !== preview.text) {
-        state.preview = null; state.notice = 'Transfer changed or a session is unavailable. Preview again before copying.'; return;
-      }
-      try {
-        cx.write_to_clipboard(preview.text);
-        ui.peek(pair.to.address);
-        state.notice = 'Copied. Paste and review in the destination yourself. Nothing was sent.';
-      } catch {
-        state.notice = 'Copy or opening the target failed. The clipboard may contain the preview. Nothing was sent.';
-      }
+    rows.push(ui.button('handoff-copy-open', preview.verifying ? 'Checking sessions…' : 'Copy & open target', cx => {
+      if (preview.verifying || state.preview !== preview) return;
+      const currentPair = () => {
+        const pair = resolve();
+        if (!pair || state.preview !== preview || identity(pair.from) !== preview.source || identity(pair.to) !== preview.target
+          || transfer(state, pair.from, pair.to) !== preview.text) return null;
+        const live = terminals();
+        for (const session of [pair.from, pair.to]) {
+          const term = live.find(s => s.address === session.address && s.state === 'live');
+          const file = term && feedSource(term, home());
+          const app = term?.report?.app;
+          if (!file || file.path !== session.feed || file.on !== (session.machine ?? null) || term.cwd !== session.cwd
+            || (app ? app !== 'omp' : term.program?.key !== 'omp')) return null;
+        }
+        return pair;
+      };
+      const unavailable = () => {
+        if (state.preview !== preview) return;
+        state.preview = null; state.notice = 'Transfer changed or a session is unavailable. Preview again before copying.';
+      };
+      const pair = currentPair();
+      if (!pair) { unavailable(); return; }
+      preview.verifying = true;
+      cx.spawn(async cx => {
+        const refresh = async session => {
+          const raw = await readTextFile(session.feed, { on: session.machine ?? null });
+          return { ...session, snapshot: decode(raw, session.address) };
+        };
+        try {
+          // Two matching reads bracket a common point in time across independent hosts.
+          for (let pass = 0; pass < 2; pass++) {
+            const [from, to] = await Promise.all([refresh(pair.from), refresh(pair.to)]);
+            if (!currentPair() || !fresh(from, Date.now()) || !fresh(to, Date.now())
+              || identity(from) !== preview.source || identity(to) !== preview.target
+              || transfer(state, from, to) !== preview.text) {
+              unavailable(); cx.notify(); return;
+            }
+          }
+        } catch {
+          unavailable(); cx.notify(); return;
+        }
+        preview.verifying = false;
+        try {
+          cx.write_to_clipboard(preview.text);
+          ui.peek(pair.to.address);
+          state.notice = 'Copied. Paste and review in the destination yourself. Nothing was sent.';
+        } catch {
+          state.notice = 'Copy or opening the target failed. The clipboard may contain the preview. Nothing was sent.';
+        }
+        cx.notify();
+      });
     }));
   }
   if (state.notice) rows.push(note(state.notice, t.working));
