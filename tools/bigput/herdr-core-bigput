@@ -13,10 +13,10 @@ chunk_mib=6
 chunk=$((chunk_mib * mib))
 
 [[ $# -eq 4 && $1 == put && $2 == --json && $3 == */* && -f $4 ]] || exec "$core" "$@"
-size=$(stat -f %z "$4")
+size=$(stat -Lf %z "$4")
 ((size > limit)) || exec "$core" "$@"
 
-addr=$3 machine=${3%%/*} name=$(basename "$4")
+addr=$3 machine=${3%%/*} name=${4##*/}
 tmp=$(mktemp -d)
 path= done=
 
@@ -37,9 +37,12 @@ fail() {
 src=$4
 cp -c "$4" "$tmp/src" 2>/dev/null && src=$tmp/src
 
-head -c "$chunk" "$src" >"$tmp/$name"
-first=$("$core" put --json "$addr" "$tmp/$name")
-path=$(plutil -extract path raw -o - - <<<"$first") || fail "no path in the put reply from $machine"
+mkdir "$tmp/chunks"
+head -c "$chunk" "$src" >"$tmp/chunks/$name"
+first=$("$core" put --json "$addr" "$tmp/chunks/$name")
+# Command substitution strips trailing newlines, which can be part of the remote filename.
+reply=$(plutil -extract path raw -n -o - - <<<"$first" && printf .) || fail "no path in the put reply from $machine"
+path=${reply%.}
 
 for ((offset = chunk; offset < size; offset += chunk)); do
   dd if="$src" bs="$mib" skip=$((offset / mib)) count="$chunk_mib" 2>/dev/null |

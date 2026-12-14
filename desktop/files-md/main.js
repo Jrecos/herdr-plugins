@@ -11,7 +11,8 @@ function location(roots) {
   const space = spaces().find(s => s.active), f = focused();
   const pane = f?.pane ? panes().find(p => p.pane === f.pane) : null;
   const on = f?.pane === null ? (f.terminal?.includes("/") ? f.terminal.split("/")[0] : null) : space?.machine ?? null;
-  return { cwd: roots.get(space?.id) ?? pane?.cwd ?? f?.cwd ?? space?.folder, on, space: space?.id };
+  const slot = JSON.stringify([space?.id, on]);
+  return { cwd: roots.get(slot) ?? pane?.cwd ?? f?.cwd ?? space?.folder, on, space: space?.id, slot };
 }
 const key = roots => JSON.stringify(location(roots));
 const parent = path => path.replace(/\/+$/, "").replace(/\/[^/]*$/, "") || "/";
@@ -90,7 +91,7 @@ export default class Files extends View {
     const active = spaces().find(s => s.active);
     const space = (active?.machine ?? null) === (on ?? null) ? active : spaces().find(s => (s.machine ?? null) === (on ?? null));
     if (!space) { this.pathError = "Open a space on this machine first"; cx.notify(); return; }
-    const request = {};
+    const request = {}, origin = key(this.roots);
     this.navigation = request; this.pathError = null;
     cx.spawn(async cx => {
       try {
@@ -98,8 +99,11 @@ export default class Files extends View {
         if (r.code !== 0) throw new Error(r.stderr || "Cannot open this path");
         if (this.navigation !== request) return;
         const full = r.stdout.slice(2), folder = r.stdout[0] === "d";
-        if (spaces().find(s => s.active)?.id !== space.id) run("space.select", { id: space.id });
-        this.roots.set(space.id, folder ? full : parent(full));
+        if (key(this.roots) !== origin) throw new Error("Focus changed. Open the path again.");
+        if (active?.id !== space.id) run("space.select", { id: space.id });
+        const target = location(this.roots);
+        if (target.space !== space.id || target.on !== on) throw new Error("Select the requested machine and open the path again.");
+        this.roots.set(target.slot, folder ? full : parent(full));
         this.editingPath = false; this.refresh(cx);
         this.show(folder ? null : full.slice(full.lastIndexOf("/") + 1), cx);
         if (!folder && action === "download") this.download(cx);
@@ -139,8 +143,8 @@ export default class Files extends View {
           this.downloadSeconds = Math.floor((Date.now() - started) / 1000); cx.notify();
           await exec("sleep", ["1"], {});
         }
-        // Hard-link publication is atomic and refuses existing names, including symlinks.
-        const published = await exec("sh", ["-c", 'dir=$1; name=$2; src=$3; stem=$name; ext=; case "$name" in ?*.*) stem=${name%.*}; ext=.${name##*.};; esac; dest=$dir/$name; n=2; while ! ln "$src" "$dest" 2>/dev/null; do if [ ! -e "$dest" ] && [ ! -L "$dest" ]; then printf "Cannot publish download" >&2; exit 1; fi; dest="$dir/$stem ($n)$ext"; n=$((n+1)); done; printf "%s" "$dest"', "download", `${home()}/Downloads`, name, `${staging}/file`], {});
+        // Unlike ln, link never treats an existing directory as a destination folder.
+        const published = await exec("sh", ["-c", 'dir=$1; name=$2; src=$3; stem=$name; ext=; case "$name" in ?*.*) stem=${name%.*}; ext=.${name##*.};; esac; dest=$dir/$name; n=2; while ! link "$src" "$dest" 2>/dev/null; do if [ ! -e "$dest" ] && [ ! -L "$dest" ]; then printf "Cannot publish download" >&2; exit 1; fi; dest="$dir/$stem ($n)$ext"; n=$((n+1)); done; printf "%s" "$dest"', "download", `${home()}/Downloads`, name, `${staging}/file`], {});
         if (published.code !== 0) throw new Error(published.stderr || "Cannot finish download");
         const revealed = await exec("open", ["-R", published.stdout], {});
         if (revealed.code !== 0) throw new Error(revealed.stderr || `Saved to ${published.stdout}, but could not reveal it`);
@@ -158,8 +162,13 @@ export default class Files extends View {
     this.watched = root;
     const context = this.context;
     cx.spawn(async cx => {
-      try { while (this.context === context) { await watchFolder(root); if (this.current(context)) this.refresh(cx); } }
-      catch { if (this.context === context) this.watched = null; }
+      try {
+        while (this.context === context) {
+          this.watching = watchFolder(root);
+          await this.watching;
+          if (this.current(context)) this.refresh(cx);
+        }
+      } catch { if (this.context === context) this.watched = null; }
     });
   }
 
@@ -177,13 +186,13 @@ export default class Files extends View {
   }
 
   refresh(cx) {
-    const { cwd, on } = location(this.roots), next = key(this.roots);
+    const place = location(this.roots), { cwd, on } = place, next = JSON.stringify(place);
     if (next !== this.context?.key) {
       this.keepDraft();
       if (this.context) this.saved.set(this.context.key, { folders: this.folders, file: this.file });
       const saved = this.saved.get(next);
-      this.context = { key: next, cwd, on }; this.root = cwd; this.on = on; this.entries = new Map(); this.folders = new Set(saved?.folders);
-      this.pending = new Set(); this.marks = {}; this.show(null); this.watched = null; this.error = null; this.limited = false;
+      this.context = { ...place, key: next }; this.root = cwd; this.on = on; this.entries = new Map(); this.folders = new Set(saved?.folders);
+      this.pending = new Set(); this.marks = {}; this.show(null); this.watching?.cancel(); this.watching = null; this.watched = null; this.error = null; this.limited = false;
       this.loading = false;
       if (saved?.file) this.show(saved.file, cx);
     }
@@ -283,6 +292,7 @@ export default class Files extends View {
     this.downloadError = null;
     if (!path || !cx) return;
     const context = this.context, root = this.root, on = this.on, request = {};
+    const id = JSON.stringify([context.key, path]), pending = this.writes.get(id);
     this.request = request;
     cx.spawn(async cx => {
       try {
@@ -291,14 +301,17 @@ export default class Files extends View {
         if (this.request !== request || this.file !== path || !this.current(context)) return;
         if (disk === null) { this.fileError = "This file is no longer available"; return; }
         if (disk.includes("\0")) { this.fileError = "Binary file · no text preview"; return; }
-        const id = JSON.stringify([context.key, path]), draft = this.drafts.get(id);
-        const text = draft?.text ?? disk, base = draft?.base ?? disk, editable = disk.length <= 400000 && text.length <= 400000;
-        const doc = this.writes.get(id) ?? { path, root, on, base, editable, state: text === base ? "clean" : "dirty", message: null, id };
+        const draft = this.drafts.get(id);
+        // A save can commit while this read is in flight, making disk older than the saved base.
+        const base = pending?.base ?? draft?.base ?? disk, text = draft?.text ?? base;
+        const editable = Boolean(draft || pending) || disk.length <= 400000;
+        const doc = pending ?? { path, root, on, base, editable, state: text === base ? "clean" : "dirty", message: null, id };
+        if (doc.state === "clean" && text !== base) doc.state = "dirty";
         this.doc = doc;
         const t = theme(), ext = path.includes(".") ? path.split(".").pop() : "txt";
         if (/^(md|mdx|markdown)$/i.test(ext)) this.md = this.preview(text);
         const code = EditorState.new({ language: LANG[ext] ?? ext, readonly: !editable,
-          value: text.length > 400000 ? text.slice(0, 400000) + "\n… (file truncated)" : text,
+          value: editable ? text : text.slice(0, 400000) + "\n… (file truncated)",
           font_family: settings().font_family, font_size: 12,
           syntax: { keyword: t.ansi5, string: t.ansi2, comment: t.dim, function: t.ansi4, type: t.ansi3, number: t.ansi1, constant: t.ansi6 } });
         this.code = code;
@@ -362,7 +375,7 @@ export default class Files extends View {
           .on_click((_e, cx) => { this.source = !this.source; cx.notify(); }).child(this.source ? "Preview" : "Source"))))
       .when(!this.file, el => el.child(h_flex().h(34).flex_none().px(8).gap(8).items_center()
         .child(div().id("files-up").px(5).text_color(this.root === "/" ? t.dim : t.foreground).cursor_pointer().on_click((_e, cx) => { if (this.root && this.root !== "/") this.open(parent(this.root), this.on, cx); }).child("↑"))
-        .when(this.roots.has(location(this.roots).space), el => el.child(div().id("files-follow").px(5).cursor_pointer().on_click((_e, cx) => { this.navigation = null; this.roots.delete(location(this.roots).space); this.editingPath = false; this.pathError = null; this.refresh(cx); cx.notify(); }).child("⌂")))
+        .when(this.roots.has(this.context.slot), el => el.child(div().id("files-follow").px(5).cursor_pointer().on_click((_e, cx) => { this.navigation = null; this.roots.delete(this.context.slot); this.editingPath = false; this.pathError = null; this.refresh(cx); cx.notify(); }).child("⌂")))
         .when(this.editingPath, el => el.child(Input.new(this.pathInput).id("files-path-input").flex_1().min_w(0).h(28).text_size(12)))
         .when(!this.editingPath, el => el.child(div().id("files-path").flex_1().min_w(0).truncate().text_size(12).text_color(t.dim).cursor_text().on_click((_e, cx) => { this.pathInput.set_value(this.root ?? ""); this.editingPath = true; this.pathInput.focus(); cx.notify(); }).child(this.root ?? "Open path…")))))
       .when(Boolean(this.pathError || this.downloadError), el => el.child(div().px(12).py(6).text_size(12).text_color(t.ansi1).child(this.pathError || this.downloadError)))
