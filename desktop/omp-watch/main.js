@@ -12,9 +12,12 @@ import { cards } from './cards.js';
 import { radar } from './radar.js';
 import { fleet } from './fleet.js';
 import { resources } from './resources.js';
+import { board } from './board.js';
+import { spawn, initSpawn } from './spawn.js';
+import { handoff, initHandoff } from './handoff.js';
 
-const tabs = { Progress: progress, Inbox: inbox, Radar: radar, Fleet: fleet, Resources: resources,
-  Cards: cards, Inspector: inspector, Timeline: timeline, Usage: usage, Plans: plan };
+const tabs = { Progress: progress, Board: board, Inbox: inbox, Radar: radar, Spawn: spawn, Handoff: handoff,
+  Fleet: fleet, Resources: resources, Cards: cards, Inspector: inspector, Timeline: timeline, Usage: usage, Plans: plan };
 const inventory = `bin="$HOME/.local/bin/omp"
 if [ ! -x "$bin" ]; then bin=$(command -v omp) || bin=; fi
 if [ -n "$bin" ]; then "$bin" --version 2>/dev/null; fi
@@ -38,6 +41,8 @@ export default class Watch extends View {
     this.installs = new Map();
     this.probing = new Map();
     if (checking()) return;
+    this.views.Spawn = initSpawn();
+    this.views.Handoff = initHandoff();
     this.load(cx);
     cx.timer.every(2000, cx => { if (window()?.visible) this.load(cx); });
     cx.spawn(async cx => {
@@ -152,7 +157,8 @@ export default class Watch extends View {
       const omp = app ? app === 'omp' : term.program?.key === 'omp' || Boolean(snapshot || (file && term.program?.agent !== false));
       if (!omp && !a && !term.report && !term.program?.agent) continue;
       sessions.push({address, title, status, parent, snapshot, reason: snapshot ? null : reason, since: a?.since ?? term.status_ms ?? null,
-        machine, omp, updated: data?.updated ?? null, feed: file?.path ?? null});
+        machine, omp, cwd: typeof term.cwd === 'string' && term.cwd.startsWith('/') ? term.cwd : null,
+        updated: data?.updated ?? null, feed: file?.path ?? null});
     }
     const rank = s => s.status === 'blocked' || s.snapshot?.review ? 0 : s.snapshot ? 1 : s.status === 'working' ? 2 : 3;
     sessions.sort((a, b) => rank(a) - rank(b));
@@ -170,6 +176,7 @@ export default class Watch extends View {
     const openTab = (tab, address) => { this.address = address; this.tab = tab; this.picking = false; };
     const ui = { t, now, sessions, selected, select, peek, button, text, age, openTab,
       machines: this.tab === 'Fleet' ? machines() : [], installs: this.installs, state: this.views[this.tab] ??= {} };
+    if (this.views.Spawn && (this.tab !== 'Spawn' || this.picking)) this.views.Spawn.source = null;
     const rows = this.picking ? sessions.map(s => button(`pick-${s.address}`, `${s.address}  ${s.title.slice(0, 66)}`, () => {
       this.address = s.address; this.picking = false;
     }, s === selected)) : tabs[this.tab](ui);
