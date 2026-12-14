@@ -7,6 +7,40 @@ import { dirname, join } from 'node:path';
 // OMP rebinds the same factory to each in-process task. Only the main session owns the file.
 let active;
 const running = new WeakMap();
+const endedToolCallIds = new WeakMap();
+const sequences = new WeakMap();
+function callFile(tool, args) {
+  if (!['read', 'edit', 'write'].includes(tool) || typeof args?.path !== 'string') return null;
+  const path = args.path.replace(/(?::(?:raw|\d+(?:[-+]\d*)?))+$/, '');
+  if (/[:*?[\]{};\n\r]/.test(path) || /(?:^|[/\\])\.[^/\\]+[/\\]/.test(path)) return null;
+  const name = path.split(/[/\\]/).at(-1);
+  return /^[a-zA-Z0-9][a-zA-Z0-9._-]{0,79}$/.test(name ?? '')
+    && !/(?:env|secret|credential|token|password|private|^id_|^kubeconfig|htpasswd|\.(?:key|pem|p12|pfx|jks)$)/i.test(name) ? name : null;
+}
+function retainCall(data, call) {
+  data.calls.push(call);
+  if (data.calls.length > 100) {
+    const completed = data.calls.findIndex(item => item.state !== 'running');
+    data.calls.splice(completed < 0 ? 0 : completed, 1);
+    data.truncated = true;
+  }
+}
+function rememberEnd(w, id) {
+  if (id == null) return;
+  const history = endedToolCallIds.get(w);
+  history.add(id);
+  if (history.size > 200) history.delete(history.values().next().value);
+}
+
+function interruptRunningCalls(w, now) {
+  for (const [id, { call }] of running.get(w)) {
+    if (!call) continue;
+    rememberEnd(w, id);
+    call.end = Math.max(call.start, now);
+    call.state = 'interrupted';
+  }
+  running.get(w).clear();
+}
 function showRunning(w) {
   const calls = [...running.get(w).values()];
   const blocked = calls.find(call => call.tool === 'ask' || call.approval);
@@ -15,11 +49,13 @@ function showRunning(w) {
   w.intent = current?.intent ?? null;
   w.status = blocked ? 'blocked' : 'working';
   w.since = blocked?.since ?? null;
+  w.toolStarted = current?.since ?? null;
 }
 const brief = value => typeof value === 'string' ? value.replace(/\s+/g, ' ').slice(0, 120) : null;
 
 export function record(data, event, ctx, now) {
   const { id, kind, parentId } = ctx.agent;
+  data.calls ??= [];
   let w = data.workers.find(x => x.id === id);
   if (!w) {
     if (data.workers.length >= 128) {
@@ -33,6 +69,7 @@ export function record(data, event, ctx, now) {
       tokens: null, window: null, cost: null };
     data.workers.push(w);
     running.set(w, new Map());
+    endedToolCallIds.set(w, new Set());
   }
   const emit = (kind, label) => {
     data.events.push({ at: now, worker: id, kind, label: brief(label) || kind });
@@ -56,16 +93,40 @@ export function record(data, event, ctx, now) {
       break;
     }
     case 'agent_start':
-      // A resumed worker never ended its previous turn; its old calls are gone.
-      running.get(w).clear(); showRunning(w);
+      interruptRunningCalls(w, now);
+      showRunning(w);
       w.started = now; w.ended = null;
       emit('start', 'Turn started'); break;
-    case 'tool_execution_start':
+    case 'tool_execution_start': {
+      const history = endedToolCallIds.get(w);
+      if (history.has(event.toolCallId) || running.get(w).has(event.toolCallId)) break;
+      const sequence = (sequences.get(data) ?? 0) + 1;
+      sequences.set(data, sequence);
+      const call = { id: `c${sequence.toString(36)}`, worker: id, tool: brief(event.toolName) || 'unknown',
+        intent: brief(event.intent || event.args?.i), file: callFile(event.toolName, event.args),
+        start: now, end: null, state: 'running' };
+      retainCall(data, call);
       w.tools++;
-      running.get(w).set(event.toolCallId, {tool: brief(event.toolName), intent: brief(event.intent || event.args?.i), since: now});
+      running.get(w).set(event.toolCallId, {tool: call.tool, intent: call.intent, since: now, call});
       showRunning(w);
-      emit(event.toolName === 'ask' ? 'blocked' : 'tool', [event.toolName, event.intent].filter(Boolean).join(' · ')); break;
+      emit(event.toolName === 'ask' ? 'blocked' : 'tool', [call.tool, call.intent].filter(Boolean).join(' · '));
+      break;
+    }
     case 'tool_execution_end': {
+      const history = endedToolCallIds.get(w);
+      if (history.has(event.toolCallId)) break;
+      const call = running.get(w).get(event.toolCallId)?.call;
+      rememberEnd(w, event.toolCallId);
+      if (call) {
+        call.end = Math.max(call.start, now);
+        call.state = event.isError ? 'error' : 'ok';
+      } else if (event.toolCallId != null) {
+        const sequence = (sequences.get(data) ?? 0) + 1;
+        sequences.set(data, sequence);
+        const ended = { id: `c${sequence.toString(36)}`, worker: id, tool: brief(event.toolName) || 'unknown',
+          intent: null, file: null, start: now, end: now, state: event.isError ? 'error' : 'ok' };
+        retainCall(data, ended);
+      }
       const details = event.result?.details;
       if (event.toolName === 'todo' && !event.isError && !details?.uncommitted && Array.isArray(details?.phases)) {
         const tasks = details.phases.flatMap(p => p.tasks).filter(x => x.status !== 'abandoned');
@@ -97,29 +158,57 @@ export function record(data, event, ctx, now) {
     case 'agent_end': {
       const last = event.messages?.findLast(m => m.role === 'assistant');
       w.status = last?.stopReason === 'error' ? 'error' : last?.stopReason === 'aborted' ? 'idle' : 'done';
-      running.get(w).clear();
-      w.ended = now; w.tool = null; w.intent = null; w.since = null;
+      interruptRunningCalls(w, now);
+      w.ended = now; w.tool = null; w.intent = null; w.since = null; w.toolStarted = null;
       emit(w.status, last?.stopReason || 'Turn finished'); break;
     }
   }
   if (data.review && kind === 'main') { w.status = 'blocked'; w.ended = null; }
 }
 
+const WATCH_VERSION = '1.1.0';
+
+export function createSampler() {
+  let previous;
+  return () => {
+    const wall = process.hrtime.bigint();
+    const usage = process.cpuUsage();
+    const elapsed = previous ? Number(wall - previous.wall) / 1000 : 0;
+    const cpu = previous && elapsed > 0
+      ? ((usage.user - previous.usage.user + usage.system - previous.usage.system) / elapsed) * 100
+      : null;
+    previous = { wall, usage };
+    return { pid: process.pid, cpu, rss: process.memoryUsage.rss(), at: Date.now() };
+  };
+}
+
 function publisher(terminal, path, session) {
-  const data = { version: 1, terminal, session, review: null, workers: [], events: [], truncated: false };
+  const sample = createSampler();
+  const data = { version: 1, terminal, session, review: null, workers: [], events: [], calls: [], truncated: false,
+    runtime: { watch: WATCH_VERSION, omp: null } };
   let pending;
   const flush = () => {
     clearTimeout(pending); pending = null;
     try {
-      writeFileSync(path + '.tmp', JSON.stringify({ ...data, updated: Date.now() }), { mode: 0o600 });
+      data.updated = Date.now();
+      if (!data.resources || data.updated - data.resources.at >= 1000) data.resources = sample();
+      writeFileSync(path + '.tmp', JSON.stringify(data), { mode: 0o600 });
       renameSync(path + '.tmp', path);
     } catch (error) { console.warn('Herdr snapshot:', error.message); }
   };
   mkdirSync(dirname(path), { recursive: true, mode: 0o700 });
-  const heartbeat = setInterval(flush, 30000).unref();
+  const heartbeat = setInterval(() => {
+    const active = data.workers.some(w => w.status === 'working');
+    if (active || Math.abs(Date.now() - data.updated) >= 30000) flush();
+  }, 5000).unref();
   const stop = () => { clearInterval(heartbeat); clearTimeout(pending); };
   return { data, start() {
     flush();
+    import('@oh-my-pi/pi-coding-agent').then(({ VERSION }) => {
+      if (active?.data !== data || typeof VERSION !== 'string') return;
+      data.runtime.omp = VERSION;
+      active.update();
+    }, () => {});
     // Every session of this process labels the same path, so late hc completions cannot point at a stale file.
     const localHc = join(homedir(), '.local/bin/hc');
     execFile(existsSync(localHc) ? localHc : 'hc', ['label', terminal, `omp.watch=${path}`], { timeout: 5000 },
