@@ -114,6 +114,26 @@ For a pending plan, use **Plans → Open review terminal**. In OMP's [plan revie
 
 ![Worker bars aligned by time for the Orbit rehearsal](../../assets/timeline.png)
 
+## Review parallel work
+
+Use Watch 1.3.0 on each OMP host. Start a fresh session inside the Git checkout. Older snapshots still drive the original views, but they lack the file evidence and preview flag.
+
+**Diffs** reads Git on the selected terminal's machine. In a trusted checkout, click **Enable checkout status**. Watch polls the selected folder, excluding submodules. Choose **Staged diff** or **Working diff** on a tracked file. Reopen the patch to refresh its contents. Untracked files and renames show metadata only. **Stop and clear** ends polling.
+
+Diffs skips system and global Git configuration files, including global filter definitions. Results can differ from your shell. Repository-defined content filters disable inspection. A worker listed beside a file means Watch saw a successful `edit` or `write` for that path. It cannot tell which lines belong to that worker. Shell edits, external editors and earlier changes may also appear in Git.
+
+**Conflicts** compares recent tool activity. For example, two workers writing `src/routes.js` in one checkout can overwrite each other. In linked worktrees, the same path is a reason to compare patches before merging. Neither signal proves a merge conflict. Separate clones and machines do not share an identity. Git activity covers recognized direct commands such as `git rebase`, not aliases or arbitrary shell scripts.
+
+**Review** shows the original plan that OMP requested for review. To enable it for one session, start OMP in a Herdr terminal on the target host:
+
+```sh
+OMP_WATCH_PLAN_PREVIEW=1 omp
+```
+
+Open **Review** when OMP asks for feedback. Load the plan, select a line, write a note and save it. Preview the feedback before copying. Check the original terminal for edits before pasting. Watch does not submit your comments or approve the plan. To annotate directly in OMP without writing a preview file, use **Plans** instead.
+
+With previews enabled, the extension writes the plan body to a separate `0600` file next to the snapshot (`*.json.plan`). Empty plans and plans over 65,536 UTF-16 code units have no preview. Resolution, session changes and normal shutdown remove this file. A crash can leave it on disk. Use a trusted host and avoid secrets in plans or clipboard text.
+
 ## Feed boundaries and privacy
 
 The extension writes snapshots to `~/.cache/herdr-omp/` on the machine that runs OMP. Each OMP process uses one snapshot file for its lifetime. Switching sessions replaces the file's content with the new session's state and publishes the same path again, so a slow `hc` cannot leave the label pointing at an obsolete file. It publishes the path in the terminal's `omp.watch` label through `hc label`. Writes use a temporary file and rename. New files use mode `0600`, and newly created cache directories use mode `0700`.
@@ -124,7 +144,7 @@ Snapshots retain at most 128 worker summaries and 300 events. Completed child su
 
 The visible dialog polls every two seconds. It checks idle or completed terminals every six seconds if the last snapshot shows no active workers or pending review. A change in Herdr status or snapshot path triggers a read on the next tick. Feeds with more than 90 seconds of clock skew or age are discarded. Keep host clocks synchronized.
 
-Intent, todo text, event labels, model names, session identifiers, and plan titles can contain project details. Text summaries are limited to 120 characters. The extension does not copy the plan body. Do not publish cache files. Normal shutdown removes the current snapshot but leaves the terminal label. A crash can leave the file too.
+Snapshots can include hashed repository and checkout identifiers, the working directory relative to the checkout, up to 16 filtered repository-relative paths per edit or write, and Git operation names. They exclude patch text and plan bodies. File filters do not guarantee secrecy. Intents, todo text, event labels, model names, session identifiers and plan titles can contain project details. Do not publish cache files. Normal shutdown removes the current snapshot but leaves the terminal label. A crash can leave the file too.
 
 ## Troubleshoot and check
 
@@ -140,6 +160,10 @@ bun desktop/omp-watch/test-resources.mjs
 bun desktop/omp-watch/test-board.mjs
 bun desktop/omp-watch/test-spawn.mjs
 bun desktop/omp-watch/test-handoff.mjs
+bun desktop/omp-watch/test-quality.mjs
+bun desktop/omp-watch/test-diffs.mjs
+bun desktop/omp-watch/test-conflicts.mjs
+bun desktop/omp-watch/test-review.mjs
 ```
 
 With Herdr.app installed, check the installed mod.

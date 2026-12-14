@@ -90,6 +90,18 @@ flowchart LR
 
 The extension keeps a bounded summary on the machine running OMP. The desktop reads it through Herdr. There is no extra web service. **Plans** opens OMP's own review screen for section and line comments. The panel never approves a plan for you.
 
+### Review parallel work
+
+[**Diffs, Conflicts and Review**](desktop/omp-watch/README.md#review-parallel-work) help you answer three questions before a merge.
+
+| Question | Open | Check |
+|---|---|---|
+| What changed? | Diffs | Compare the Git patch with the workers that touched the path. |
+| Who else is editing it? | Conflicts | Distinguish two writers in one checkout from parallel work in linked worktrees. |
+| What needs another pass? | Review | Add notes beside a plan and copy feedback for OMP. The plan stays in OMP unless you enable previews. |
+
+![Edit a note on a heading in Orbit’s example release plan](assets/review.png)
+
 ### Run a group without sharing a checkout
 
 Use [Board, Spawn and Handoff](desktop/omp-watch/README.md#coordinate-work-across-sessions) to track workers, launch a group from a single Git commit and pass a reviewed brief to another session.
@@ -101,7 +113,7 @@ Use [Board, Spawn and Handoff](desktop/omp-watch/README.md#coordinate-work-acros
 Start with [Radar](desktop/omp-watch/README.md#investigate-a-running-session) to spot repeated failures and quiet workers across machines. Open **Cards** to inspect the tool calls. **Resources** ranks OMP processes by CPU or memory. **Fleet** compares loaded versions with the default installation on each machine.
 
 > [!IMPORTANT]
-> Tool intents, task names, terminal labels and plan titles can reveal project details. Pane Tool can show command arguments. Use trusted hosts, keep secrets out of command lines and share only disposable examples. Never attach your session cache to an issue.
+> Tool intents, task names, file paths, terminal labels and plan titles can reveal project details. Opt-in previews write the plan to a separate file on the OMP host. Pane Tool can show command arguments. Use trusted hosts, keep secrets out of command lines and share only disposable examples. Never attach your session cache to an issue.
 
 ## Build your setup
 
@@ -126,6 +138,10 @@ bun desktop/omp-watch/test-resources.mjs
 bun desktop/omp-watch/test-board.mjs
 bun desktop/omp-watch/test-spawn.mjs
 bun desktop/omp-watch/test-handoff.mjs
+bun desktop/omp-watch/test-quality.mjs
+bun desktop/omp-watch/test-diffs.mjs
+bun desktop/omp-watch/test-conflicts.mjs
+bun desktop/omp-watch/test-review.mjs
 node desktop/agents-plus/test-agents.mjs
 node desktop/files-md/test-files-md.mjs
 node desktop/files-menu/test-paths.mjs
