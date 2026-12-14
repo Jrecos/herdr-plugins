@@ -8,7 +8,7 @@ Watch OMP sessions and their in-process workers in a Herdr.app dialog. The deskt
 
 ## Prerequisites
 
-- Herdr.app with desktop mods, `mod.open`, terminal labels, and host-aware `readTextFile` support.
+- Herdr.app with desktop mods, `mod.open`, terminal labels, `machines`, and host-aware `readTextFile` and `exec` support.
 - OMP with `ctx.agent`, session lifecycle events, usage statistics, and the approval and plan-review events used by `extension/herdr-watch.js`. Other agents do not publish this feed.
 - `hc` on each machine that runs OMP. The extension prefers `~/.local/bin/hc`, then uses `hc` on the OMP process's `PATH` if that file is absent.
 - Herdr-managed terminals with `HC_TERMINAL_ID` set. The extension stays inactive outside those terminals.
@@ -74,6 +74,19 @@ If your Herdr CLI is not on `PATH`, use your installation's Herdr executable ins
 
 Use the session selector to switch feeds. A local terminal such as `t1` and a remote terminal such as `relay/t1` are separate sources. If the chosen terminal closes, the selection falls back to a live feed. **Close** dismisses the dialog.
 
+### Investigate a running session
+
+| View | What to look for |
+| --- | --- |
+| Radar | Three failures of the same tool in ten minutes without a successful retry, a tool running for two minutes, or three minutes of silence in a working turn. These are clues, not proof of a hang. Read the evidence before interrupting anything. |
+| Cards | Open a session to see tool names, workers, durations and outcomes. Expand a call to inspect its details. The extension keeps up to 100 calls. |
+| Resources | Sort by CPU or resident memory. One fully used core is 100%. The first sample has no CPU interval. Internal workers share the OMP process. External commands and child processes are excluded. |
+| Fleet | Compare the versions loaded by each session with the default installation. Check feed age and availability before trusting the other tabs. Older feeds can count toward coverage without reporting versions, resources or tool durations. |
+
+Fleet covers terminals visible to Herdr.app, not a separate Classic server. While you view Fleet, Watch checks each ready machine at most once a minute per open dialog under normal operation. It runs `omp --version` with `~/.local/bin/omp` preferred over `PATH` and reads the version marker from `~/.omp/agent/extensions/herdr-watch.js`. Custom installations can differ. Unknown is not evidence of a mismatch. After updating an extension, save your work and restart OMP when convenient. `/reload-plugins` does not replace running extension hooks.
+
+Radar shows at most one signal per worker. A snapshot heartbeat does not count as work. A long model response or a slow test suite can look quiet. For user approvals check **Inbox** instead.
+
 ### Rehearse a handoff
 
 In a disposable workspace, ask OMP to run two short checks and then ask you to choose between **Preview** and **Stable**. Open **Inbox** while the question is pending. Select **Open to answer**, read the current question and choose your answer there. If the question has already closed, nothing gets submitted.
@@ -88,7 +101,7 @@ The extension writes snapshots to `~/.cache/herdr-omp/` on the machine that runs
 
 The reader accepts local paths only under the desktop user's home. Remote paths must be under `/home/<user>/.cache/herdr-omp/` or `/Users/<user>/.cache/herdr-omp/`. A remote username starts with an ASCII letter, digit, or underscore, followed by those characters, dots, or hyphens. Other home layouts, nested paths, mismatched terminal IDs, and malformed UUID filenames are rejected. Path checks do not resolve symlinks. Use trusted hosts and user-owned cache directories.
 
-Snapshots retain at most 128 worker summaries and 300 events. Completed child summaries can be evicted. At capacity, a new worker is omitted if no completed child can be removed. The `truncated` flag marks omitted history. The extension refreshes idle snapshots every 30 seconds and batches event writes for 300 milliseconds. A new turn clears the calls left over from an interrupted one.
+Snapshots retain at most 128 worker summaries and 300 events. Completed child summaries can be evicted. At capacity, a new worker is omitted if no completed child can be removed. The `truncated` flag marks omitted history. The extension batches event writes for 300 milliseconds. It refreshes working processes every five seconds and idle ones about every 30 seconds. Snapshots can include the process ID, CPU and memory measurements, versions and file basenames.
 
 The visible dialog polls every two seconds. It checks idle or completed terminals every six seconds if the last snapshot shows no active workers or pending review. A change in Herdr status or snapshot path triggers a read on the next tick. Feeds with more than 90 seconds of clock skew or age are discarded. Keep host clocks synchronized.
 
@@ -101,6 +114,10 @@ Run the isolated behavior tests from the repository root.
 ```sh
 bun desktop/omp-watch/test-watch.mjs
 bun desktop/omp-watch/test-refresh.mjs
+bun desktop/omp-watch/test-cards.mjs
+bun desktop/omp-watch/test-radar.mjs
+bun desktop/omp-watch/test-fleet.mjs
+bun desktop/omp-watch/test-resources.mjs
 ```
 
 With Herdr.app installed, check the installed mod.

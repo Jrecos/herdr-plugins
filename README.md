@@ -90,6 +90,10 @@ flowchart LR
 
 The extension keeps a bounded summary on the machine running OMP. The desktop reads it through Herdr. There is no extra web service. **Plans** opens OMP's own review screen for section and line comments. The panel never approves a plan for you.
 
+### Find the session that needs you
+
+Start with [Radar](desktop/omp-watch/README.md#investigate-a-running-session) to spot repeated failures and quiet workers across machines. Open **Cards** to inspect the tool calls. **Resources** ranks OMP processes by CPU or memory. **Fleet** compares loaded versions with the default installation on each machine.
+
 > [!IMPORTANT]
 > Tool intents, task names, terminal labels and plan titles can reveal project details. Pane Tool can show command arguments. Use trusted hosts, keep secrets out of command lines and share only disposable examples. Never attach your session cache to an issue.
 
@@ -109,6 +113,10 @@ Run the desktop and terminal checks locally with Bun, Node 22.15 or later, and P
 ```sh
 bun desktop/omp-watch/test-watch.mjs
 bun desktop/omp-watch/test-refresh.mjs
+bun desktop/omp-watch/test-cards.mjs
+bun desktop/omp-watch/test-radar.mjs
+bun desktop/omp-watch/test-fleet.mjs
+bun desktop/omp-watch/test-resources.mjs
 node desktop/agents-plus/test-agents.mjs
 node desktop/files-md/test-files-md.mjs
 node desktop/files-menu/test-paths.mjs

@@ -26,5 +26,15 @@ export function decode(raw, address) {
       && optional(w.cost) && optional(w.tokens) && optional(w.window) && (w.progress === null || Number.isInteger(w.progress?.total)))
     || !s.events.every(e => time(e.at) && string(e.worker) && string(e.label) && string(e.kind))
     || (s.review && !string(s.review.title))) throw new Error('Invalid OMP snapshot');
+  const short = v => string(v) && v.length <= 120;
+  const nullable = v => v === null || short(v);
+  const { runtime, resources, calls } = s;
+  if (runtime && (!short(runtime.watch) || !nullable(runtime.omp))) delete s.runtime;
+  if (resources && !(Number.isSafeInteger(resources.pid) && resources.pid > 0 && time(resources.at)
+    && Number.isSafeInteger(resources.rss) && resources.rss >= 0
+    && (resources.cpu === null || (Number.isFinite(resources.cpu) && resources.cpu >= 0)))) delete s.resources;
+  if (calls !== undefined && !(Array.isArray(calls) && calls.length <= 100 && calls.every(c =>
+    short(c?.id) && short(c.worker) && short(c.tool) && nullable(c.intent) && nullable(c.file) && time(c.start)
+    && (c.state === 'running' ? c.end === null : ['ok', 'error', 'interrupted'].includes(c.state) && time(c.end) && c.end >= c.start)))) delete s.calls;
   return s;
 }
