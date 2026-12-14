@@ -114,9 +114,48 @@ For a pending plan, use **Plans → Open review terminal**. In OMP's [plan revie
 
 ![Worker bars aligned by time for the Orbit rehearsal](../../assets/timeline.png)
 
+## Preview work and draft feedback
+
+Select the session first. Opening the session picker, changing tabs, or closing the dialog clears the current draft and preview. Copy anything you want to keep first. Use the 1.4.0 companion for browser activity from OMP's `eval` tool.
+
+### Inspect an artifact
+
+Open **Artifacts**. Enter a file path relative to the selected terminal's working folder, such as `output/chart.png`. Choose **Open preview**. You can also choose a recent successful OMP write or edit from the same checkout. These are file paths, not copies of earlier versions. Reopen the file to see changes.
+
+The selected machine needs `/usr/bin/python3`. Use regular files in trusted folders. Watch rejects traversal, symlinks below the working folder, and some sensitive filenames. These checks cannot detect every secret.
+
+| File | Preview |
+| --- | --- |
+| PNG or JPEG | Raster image up to 2 MiB. |
+| PDF | One page at a time. Install `pdftoppm` from Poppler on the selected machine. The document and rendered page must each fit in 2 MiB. |
+| Markdown or HTML | Inert text or source up to 128 KiB. For a rendered web page, use Browser with a trusted development server. |
+| SVG | Basic shapes and an element list, up to 128 KiB and 500 elements. The thumbnail skips CSS, transforms, and references. |
+
+### Capture a development page
+
+1. Start the development server on the machine running OMP. Install Google Chrome in Applications on macOS or Chromium on Linux. Capture uses `/usr/bin/python3` on that machine.
+2. Open **Browser**. Check the host and enter a trusted address such as `http://127.0.0.1:3000/`. Use `http` or `https`, an explicit port, and `localhost`, `127.0.0.1`, or `[::1]`. Keep secrets out of the URL. It appears in process arguments.
+3. Choose **Confirm trusted URL on this host**, then **Capture screenshot**. Each capture runs scripts in a new browser profile. Pages can make network requests and redirect. Inspect the screenshot for browser errors.
+4. Choose **Refresh screenshot** to see changes. For a local session, **Open confirmed URL in desktop browser** opens the interactive page in your usual browser. Remote sessions omit that action because your desktop's loopback address points to a different machine.
+
+Herdr mods cannot embed a web view. The screenshot does not mirror an agent's browser or share its login. The activity list uses retained tool names and a flag for `eval` code that mentions `browser.`. This can miss calls through aliases or count mentions in strings. The flag adds no code or URL to the snapshot.
+
+### Dictate on your Mac
+
+1. Enable Dictation under **System Settings > Keyboard**. Check the privacy settings for your language. macOS handles the microphone, even when you select a VM.
+2. Open **Voice**, choose **Focus dictation draft**, and use your Dictation shortcut. Stop Dictation and edit the draft. To read terminal output instead, select **Replace draft with latest visible terminal output**. This requires an attached terminal view and can include prompts and tool output.
+3. Remove private information. Choose **Review current text**. The limit is 1,200 characters. Each edit cancels the review.
+4. Choose **Copy reviewed text & peek selected OMP**. Check the destination and paste manually. Watch never presses Enter. Other apps can read the clipboard.
+
+**Speak reviewed text locally** uses `/usr/bin/python3` and `/usr/bin/say` on your Mac. The clip stops after 12 seconds. Use **Stop local playback** to end it sooner. Voice uses a private temporary folder for playback. A crash can leave a copy of the text in `omp-watch-voice-*` in the system temporary directory.
+
+### Image storage
+
+Watch transfers up to 2 MiB per raster preview. Decoding uses `python3` on the desktop with `sips` on macOS or Pillow on Linux. Watch rejects images over 8,192 pixels on either side or 16 million pixels in total. It stages files in private `watch-preview.*` directories under the Herdr app folder. Cleanup is best effort. A crash or interrupted transfer can leave files there.
+
 ## Review parallel work
 
-Use Watch 1.3.0 on each OMP host. Start a fresh session inside the Git checkout. Older snapshots still drive the original views, but they lack the file evidence and preview flag.
+Use Watch 1.3.0 or later on each OMP host. Start a fresh session inside the Git checkout. Older snapshots still drive the original views, but they lack the file evidence and preview flag.
 
 **Diffs** reads Git on the selected terminal's machine. In a trusted checkout, click **Enable checkout status**. Watch polls the selected folder, excluding submodules. Choose **Staged diff** or **Working diff** on a tracked file. Reopen the patch to refresh its contents. Untracked files and renames show metadata only. **Stop and clear** ends polling.
 
@@ -164,6 +203,10 @@ bun desktop/omp-watch/test-quality.mjs
 bun desktop/omp-watch/test-diffs.mjs
 bun desktop/omp-watch/test-conflicts.mjs
 bun desktop/omp-watch/test-review.mjs
+bun desktop/omp-watch/test-media.mjs
+bun desktop/omp-watch/test-artifacts.mjs
+bun desktop/omp-watch/test-browser.mjs
+bun desktop/omp-watch/test-voice.mjs
 ```
 
 With Herdr.app installed, check the installed mod.

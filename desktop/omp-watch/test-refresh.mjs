@@ -13,11 +13,12 @@ const element = new Proxy({}, { get: (_, method) => value => {
   if (method === 'child' && typeof value === 'string') labels.push(value);
   return element;
 } });
-mock.module('gpui-kit', () => ({ View: class {}, div: () => element }));
-mock.module('gpui-base', () => ({ h_flex: () => element, v_flex: () => element, Input: {}, InputState: {} }));
+mock.module('gpui-kit', () => ({ View: class {}, div: () => element, image: assert.fail }));
+mock.module('gpui-base', () => ({ h_flex: () => element, v_flex: () => element, Input: {}, InputState: {},
+  Textarea: {}, TextareaState: {}, TextView: {} }));
 mock.module('herdr', () => ({
   agents: () => [], terminals: () => terms, home: () => '/home/demo', checking: () => true,
-  hc: assert.fail, knownAgents: assert.fail,
+  hc: assert.fail, knownAgents: assert.fail, appHome: assert.fail, writeTextFile: assert.fail,
   closeOverlay() {}, nextCommand() {}, props() {}, run() {}, window() {},
   machines: () => [{name: null, layout: 'ready'}, {name: 'relay', layout: relayLayout}, {name: 'offline', layout: 'unavailable'}],
   async exec(cmd, args, opts) {
