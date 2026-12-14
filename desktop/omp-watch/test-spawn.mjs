@@ -28,7 +28,7 @@ mock.module('gpui-base', () => ({
   h_flex: element, v_flex: element,
 }));
 const calls = [], hcCalls = [];
-let fixtureBinary, failLaunch = 0, invalidJson = false, locateMissing = false, pauseGit;
+let fixtureBinary, failLaunch = 0, invalidJson = false, locateMissing = false, pauseGit, onWorktree, onLaunch;
 async function command(binary, args, cwd) {
   const child = Bun.spawn([binary, ...args], { cwd, stdout: 'pipe', stderr: 'pipe' });
   const [stdout, stderr, code] = await Promise.all([new Response(child.stdout).text(), new Response(child.stderr).text(), child.exited]);
@@ -39,11 +39,13 @@ mock.module('herdr', () => ({
     calls.push({ binary, args, options });
     if (binary === 'sh') return { code: locateMissing ? 1 : 0, stdout: locateMissing ? '' : fixtureBinary, stderr: '' };
     if (pauseGit && binary === 'git') { const pause = pauseGit; pauseGit = null; await pause; }
+    if (binary === 'git' && args[0] === 'worktree') onWorktree?.();
     return command(binary, args, options.cwd);
   },
   knownAgents: async ({ on }) => [{ key: 'omp', installed: true, run: [fixtureBinary] }],
   async hc(args) {
     hcCalls.push(args);
+    onLaunch?.();
     // An independent process stands in for hc. It never starts OMP or a real terminal.
     return command(process.execPath, ['-e', `
       const args = JSON.parse(process.argv[1]);
@@ -110,7 +112,8 @@ try {
   assert(labels().some(label => label.includes('may incur model charges')));
   assert.equal(hcCalls.length, 0, 'Preview cannot launch terminals');
   assert.equal((await command('git', ['worktree', 'list', '--porcelain'], repo)).stdout.split('worktree ').length, 2, 'Preview cannot create worktrees');
-  click('spawn-launch'); click('spawn-launch'); await drain();
+  const submit = render().flatMap(allNodes).find(node => node?.id === 'spawn-launch');
+  submit.action(cx); submit.action(cx); await drain();
   assert.equal(hcCalls.length, 2, 'Duplicate submission must not launch twice');
   assert.equal(draft().runs[0].status, 'launched');
   for (const [index, member] of plan.members.entries()) {
@@ -130,6 +133,55 @@ try {
   click('spawn-run-0-0'); assert.deepEqual(opened, ['t1']);
   assert.equal((await command('git', ['status', '--porcelain'], repo)).stdout, '');
   assert.equal((await command('git', ['branch', '--show-current'], repo)).stdout.trim(), (await command('git', ['symbolic-ref', '--short', 'HEAD'], repo)).stdout.trim());
+
+  for (const stage of ['queued', 'preflight', 'creating', 'launching']) {
+    for (const preset of [0, 1]) {
+      click(`spawn-preset-${preset}`);
+      const approved = await prepare(`Finish the approved group during ${stage}`);
+      const approvedDraft = draft();
+      const start = hcCalls.length;
+      const runCount = approvedDraft.runs.length;
+      const launchButton = render().flatMap(allNodes).find(node => node?.id === 'spawn-launch');
+      let resumePreflight;
+      if (stage === 'preflight') {
+        pauseGit = new Promise(resolve => { resumePreflight = resolve; });
+      }
+      const leave = () => {
+        onWorktree = onLaunch = null;
+        // Watch clears source when opening Board or the session picker.
+        state.source = null;
+        state.goal.set_value('An unrelated edited goal');
+        state.model.set_value('other/model');
+        time.mockReturnValue(approved.at + 300001);
+      };
+      if (stage === 'creating') onWorktree = leave;
+      if (stage === 'launching') onLaunch = leave;
+      launchButton.action(cx);
+      if (stage === 'queued') state.source = null;
+      if (stage === 'preflight') {
+        // The scheduled launch has entered git and is waiting for its result.
+        await Promise.resolve();
+        state.source = null;
+        resumePreflight();
+      }
+      // Reusing an old callback cannot submit the approved plan twice.
+      launchButton.action(cx);
+      await drain();
+      const run = approvedDraft.runs[runCount];
+      assert.equal(run?.status, 'launched', `${stage} navigation must finish ${approved.members.length} agents: ${run?.error}`);
+      assert.equal(hcCalls.length - start, approved.members.length);
+      assert.equal(approvedDraft.runs.length, runCount + 1);
+      for (const [index, member] of approved.members.entries()) {
+        assert.equal(member.status, 'launched');
+        assert.equal((await command('git', ['rev-parse', 'HEAD'], member.path)).stdout.trim(), approved.head);
+        assert(hcCalls[start + index].at(-1).endsWith(approved.goal), 'Use the approved goal, not later form edits');
+        assert(hcCalls[start + index].includes(`--model=${approved.model}`));
+      }
+      time.mockReturnValue(1800000000000);
+      render();
+    }
+  }
+  click('spawn-preset-0');
 
   await prepare(); await commit();
   const before = hcCalls.length;
@@ -155,7 +207,9 @@ try {
   assert.equal(remotePlan.members.length, 3);
   assert.equal(remotePlan.model, '');
   failLaunch = hcCalls.length + 2;
+  onLaunch = () => { onLaunch = null; state.source = null; };
   click('spawn-launch'); await drain();
+  render();
   const partial = draft().runs.at(-1);
   assert.equal(partial.status, 'stopped');
   assert.match(partial.error, /fixture launch failed/);
@@ -176,6 +230,12 @@ try {
   invalidJson = false;
 
   await prepare();
+  const replacedButton = render().flatMap(allNodes).find(node => node?.id === 'spawn-launch');
+  await prepare('Replace the approved plan');
+  const beforeReplaced = hcCalls.length;
+  replacedButton.action(cx); await drain();
+  assert.equal(hcCalls.length, beforeReplaced, 'A callback for a replaced plan must not launch');
+
   const staleButton = render().flatMap(allNodes).find(node => node?.id === 'spawn-launch');
   ui.selected = source; render();
   assert.equal(draft(), localDraft);
@@ -221,12 +281,23 @@ try {
   assert.equal(hcCalls.length, beforeCollision);
   assert.equal(delayed.members[0].status, 'planned');
 
+  const expiring = await prepare('Check expiry during async preflight');
+  pauseGit = new Promise(resolve => { resume = resolve; });
+  const beforeExpiry = hcCalls.length;
+  click('spawn-launch'); await Promise.resolve();
+  time.mockReturnValue(expiring.at + 300001);
+  resume(); await drain();
+  assert.match(draft().runs.at(-1).error, /expired/);
+  assert.equal(hcCalls.length, beforeExpiry);
+  assert.equal((await stat(expiring.members[0].path).then(() => true, () => false)), false);
+  time.mockReturnValue(1800000000000);
+
   state.goal.set_value('A safe fixture goal'); state.model.set_value('fuzzy');
   click('spawn-preview'); await drain(); assert.match(draft().error, /provider\/model/);
   ui.selected = { ...source, cwd: null }; assert(labels().some(label => label.includes('trusted absolute')));
   ui.selected = { ...source, omp: false }; assert(labels().some(label => label.includes('Legacy feeds')));
   assert(calls.filter(call => call.binary === 'git').every(call => !call.args.includes('--force')));
-  console.log('PASS: real isolated git worktrees, pinned HEAD, argv safety, explicit launch, session isolation, stale plans, partial failures, terminal IDs and remote routing');
+  console.log('PASS: real isolated git worktrees, pinned HEAD, argv safety, explicit launch, session isolation, navigation at queued/preflight/worktree/terminal stages, stale plans, partial failures, terminal IDs and remote routing');
 } finally {
   time.mockRestore();
   await rm(folder, { recursive: true, force: true });

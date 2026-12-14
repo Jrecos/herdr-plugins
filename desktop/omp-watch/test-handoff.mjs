@@ -25,20 +25,28 @@ mock.module('gpui-base', () => ({ h_flex: element, v_flex: element,
     inputs.push(input);
     return input;
   } } }));
-let live = [];
-mock.module('herdr', () => ({ terminals: () => live }));
+let live = [], beforeRead = () => {}, readError = false;
+const feeds = new Map(), reads = [];
+mock.module('herdr', () => ({ terminals: () => live, home: () => '/home/demo',
+  async readTextFile(path, options) {
+    reads.push([path, options.on]);
+    await beforeRead(path);
+    if (readError) throw new Error('Feed unavailable');
+    return feeds.get(path) ?? null;
+  } }));
 const { handoff, initHandoff } = await import('./handoff.js');
 const clock = Date.now;
 Date.now = () => 100000;
-const source = { address: 't1', machine: null, omp: true, feed: '/fixture/feed.json', cwd: '/workspace/demo',
+const feed = id => `/home/demo/.cache/herdr-omp/${id}-11111111-1111-4111-8111-111111111111.json`;
+const source = { address: 't1', machine: null, omp: true, feed: feed('t1'), cwd: '/workspace/demo',
   snapshot: { session: 'source-one', updated: 100000, workers: [
     { id: 'Builder', todos: [{ title: 'Finish parser', status: 'in_progress', phase: 'Build' },
-      { title: 'Review errors', status: 'pending', phase: null }, { title: 'Already finished', status: 'completed' }], todosOmitted: 2 },
+      { title: 'Review errors', status: 'pending', phase: null }, { title: 'Already finished', status: 'completed', phase: null }], todosOmitted: 2 },
   ], calls: [{ file: 'parser.js', intent: 'RAW_INTENT_NOT_INCLUDED', output: 'RAW_OUTPUT_NOT_INCLUDED' }, { file: 'parser.js' }],
   events: [{ text: 'RAW_EVENT_NOT_INCLUDED' }] } };
-const remote = { address: 'lab/t2', machine: 'lab', omp: true, feed: '/fixture/remote.json', cwd: '/workspace/receiver',
+const remote = { address: 'lab/t2', machine: 'lab', omp: true, feed: feed('t2'), cwd: '/workspace/receiver',
   snapshot: { session: 'target-one', updated: 100000, workers: [] } };
-const local = { ...remote, address: 't3', machine: null, snapshot: { ...remote.snapshot, session: 'target-local' } };
+const local = { ...remote, address: 't3', feed: feed('t3'), machine: null, snapshot: { ...remote.snapshot, session: 'target-local' } };
 const buttons = new Map(), opened = [], copied = [];
 const state = initHandoff();
 const ui = { state, selected: source, sessions: [source, remote, local], now: 100000,
@@ -55,7 +63,25 @@ function render() {
   }
   return rows;
 }
-function click(id) { assert(buttons.has(id), `Missing action ${id}`); buttons.get(id)({ write_to_clipboard: text => copied.push(text) }); }
+function context(write = text => copied.push(text)) {
+  return { write_to_clipboard: write, notify() {}, spawn(fn) { pending = Promise.resolve().then(() => fn(context(write))); } };
+}
+let pending;
+function click(id) {
+  assert(buttons.has(id), `Missing action ${id}`);
+  pending = undefined;
+  buttons.get(id)(context());
+  return pending;
+}
+function terminal(s) {
+  return { address: s.address, state: 'live', cwd: s.cwd, labels: { 'omp.watch': s.feed }, program: { key: 'omp' } };
+}
+function publish(s, patch = {}) {
+  feeds.set(s.feed, JSON.stringify({ version: 1, terminal: s.address.split('/').pop(), ...s.snapshot, events: [],
+    workers: s.snapshot.workers.map(w => ({ started: 1, ended: null, cost: null, tokens: null, window: null, progress: null, ...w })),
+    calls: (s.snapshot.calls ?? []).map(c => ({ id: 'call', worker: 'Builder', tool: 'read', intent: null, start: 1, end: 2, state: 'ok', ...c })),
+    ...patch }));
+}
 function labels(rows) {
   return rows.flatMap(function flatten(row) {
     if (typeof row === 'string') return [row];
@@ -93,10 +119,88 @@ try {
   const shown = labels(render());
   assert(text.split('\n').filter(Boolean).every(part => shown.includes(part)), 'every copied line is visible and wrapped in the preview');
   assert.equal(copied.length, 0); assert.equal(opened.length, 0);
-  live = [{ address: source.address, state: 'live' }, { address: remote.address, state: 'live' }];
-  click('handoff-copy-open');
+  live = [terminal(source), terminal(remote)];
+  publish(source); publish(remote);
+  for (const endpoint of [0, 1]) {
+    for (const replacement of [
+      { cwd: '/workspace/replacement' }, { labels: { 'omp.watch': feed('t9') } },
+      { report: { app: 'codex' } }, { program: { key: 'shell', agent: false } },
+    ]) {
+      render(); preview();
+      const original = live[endpoint];
+      live[endpoint] = { ...original, ...replacement };
+      const readCount = reads.length;
+      await click('handoff-copy-open');
+      assert.equal(reads.length, readCount, 'replaced endpoints are rejected before reading files');
+      assert.equal(copied.length, 0, 'live endpoint replacement cannot copy');
+      assert.equal(opened.length, 0, 'live endpoint replacement cannot open');
+      live[endpoint] = original;
+    }
+  }
+  for (const s of [source, remote]) {
+    render(); preview();
+    publish(s, { session: 'switched-with-same-feed' });
+    await click('handoff-copy-open');
+    assert.equal(copied.length, 0, 'session switch within the same feed cannot copy');
+    publish(s);
+  }
+  for (const change of [
+    () => { live[0] = { ...terminal(source), labels: { 'omp.watch': feed('t9') } }; },
+    () => { live[1] = { ...terminal(remote), cwd: '/workspace/swapped-during-read' }; },
+    () => { live[1] = { ...terminal(remote), report: { app: 'codex' } }; },
+    () => { state.inputs.summary.type('Changed during verification'); },
+    () => { ui.selected = local; },
+    () => { source.snapshot.session = 'swapped-during-read'; },
+  ]) {
+    render(); draft(); preview();
+    beforeRead = async () => { await Promise.resolve(); change(); };
+    await click('handoff-copy-open');
+    assert.equal(copied.length, 0, 'changes during feed verification cannot copy');
+    assert.equal(opened.length, 0);
+    beforeRead = () => {};
+    live = [terminal(source), terminal(remote)];
+    ui.selected = source; source.snapshot.session = 'source-one';
+  }
+  for (const [slow, replaced] of [[source, remote], [remote, source]]) {
+    render(); draft(); select(); preview();
+    beforeRead = async path => {
+      if (path !== slow.feed) return;
+      await new Promise(resolve => setImmediate(resolve));
+      publish(replaced, { session: 'replacement-during-read' });
+    };
+    await click('handoff-copy-open');
+    assert.equal(copied.length, 0, `${replaced.address} changed while ${slow.address} was loading`);
+    assert.equal(opened.length, 0);
+    beforeRead = () => {};
+    publish(replaced);
+  }
+  render(); draft(); select(); preview();
+  publish(source, { workers: [] });
+  await click('handoff-copy-open');
+  assert.equal(copied.length, 0, 'changed underlying transfer content needs a new preview');
+  publish(source);
+  for (const raw of [null, '{bad json', JSON.stringify({ version: 1 })]) {
+    render(); preview(); feeds.set(remote.feed, raw);
+    await click('handoff-copy-open');
+    assert.equal(copied.length, 0, 'missing or invalid feed cannot copy');
+  }
+  publish(remote);
+  render(); preview(); readError = true;
+  await click('handoff-copy-open'); readError = false;
+  assert.equal(copied.length, 0, 'failed feed read cannot copy');
+  render(); preview();
+  const oldVerification = click('handoff-copy-open');
+  const replacement = preview();
+  await oldVerification;
+  assert.equal(state.preview?.text, replacement, 'an older verification must not erase a newer preview');
+  assert.equal(copied.length, 0);
+  await Promise.all([click('handoff-copy-open'), click('handoff-copy-open')]);
   assert.deepEqual(copied, [text]); assert.deepEqual(opened, ['lab/t2']);
-  buttons.get('handoff-copy-open')({ write_to_clipboard() { throw new Error('Clipboard unavailable'); } });
+  pending = undefined;
+  buttons.get('handoff-copy-open')(context(() => { throw new Error('Clipboard unavailable'); }));
+  await pending;
+  assert(reads.some(([path, on]) => path === source.feed && on === null));
+  assert(reads.some(([path, on]) => path === remote.feed && on === 'lab'));
   assert.equal(opened.length, 1, 'clipboard failure never opens a receiver');
   assert.match(state.notice, /failed/);
   state.inputs.summary.type('Edited summary'); assert.equal(state.preview, null);
@@ -104,14 +208,14 @@ try {
   assert.match(preview(), /Same host/);
   select(); preview();
   remote.snapshot.session = 'replacement';
-  click('handoff-copy-open'); assert.equal(copied.length, 1, 'a recycled target identity never receives the transfer');
+  await click('handoff-copy-open'); assert.equal(copied.length, 1, 'a recycled target identity never receives the transfer');
   render(); assert.equal(state.target, null);
   select(); preview();
   live = [{ address: source.address, state: 'live' }];
-  click('handoff-copy-open'); assert.equal(copied.length, 1, 'a closed target cannot copy or open');
+  await click('handoff-copy-open'); assert.equal(copied.length, 1, 'a closed target cannot copy or open');
   render(); preview();
   source.snapshot.session = 'replacement-source';
-  click('handoff-copy-open'); assert.equal(copied.length, 1);
+  await click('handoff-copy-open'); assert.equal(copied.length, 1);
   render();
   assert(Object.values(state.inputs).every(input => input.value() === ''), 'source identity changes erase every draft field');
   assert.equal(state.target, null); assert.equal(state.preview, null);
@@ -120,7 +224,7 @@ try {
   assert.match(state.notice, /character limit/);
   state.inputs.next.type('Review changes'); preview();
   source.snapshot.workers[0].todos.push({ title: 'New real work', status: 'pending' });
-  click('handoff-copy-open'); assert.equal(copied.length, 1, 'changed tasks require a new preview');
+  await click('handoff-copy-open'); assert.equal(copied.length, 1, 'changed tasks require a new preview');
   render();
   state.inputs.summary.type('a\u001b[31m\u202eevil\u0000');
   const safe = preview(); assert(!/[\u001b\u202e\u0000]/.test(safe));
@@ -164,5 +268,16 @@ try {
   assert(Object.values(state.inputs).every(input => input.value() === ''));
   ui.sessions = original;
   assert.equal(inputs.length, 4, 'render never creates native input state');
-  console.log('PASS: handoff preview, explicit copy/open, cross-host routing, privacy, bounds, stale/legacy sessions and draft isolation');
+  source.snapshot.workers = []; source.snapshot.calls = [];
+  ui.sessions = [source, local]; render(); draft(); select(local.address);
+  const sameHost = preview();
+  publish(source); publish(local);
+  live = [terminal(source), { ...terminal(local), program: { key: 'program' }, report: { app: 'omp' } }];
+  const copyCount = copied.length, openCount = opened.length;
+  await click('handoff-copy-open');
+  assert.equal(copied.length, copyCount + 1, 'unchanged same-host OMP report identity can copy');
+  assert.equal(copied.at(-1), sameHost);
+  assert.equal(opened.length, openCount + 1);
+  assert.equal(opened.at(-1), local.address);
+  console.log('PASS: handoff preview, explicit copy/open, live endpoint replacement, fresh feed verification, asynchronous swaps, cross-host routing, privacy, bounds, stale/legacy sessions and draft isolation');
 } finally { Date.now = clock; }
