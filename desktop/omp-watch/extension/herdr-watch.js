@@ -1,14 +1,79 @@
 import { execFile } from 'node:child_process';
-import { randomUUID } from 'node:crypto';
+import { createHash, randomUUID } from 'node:crypto';
 import { existsSync, mkdirSync, renameSync, unlinkSync, writeFileSync } from 'node:fs';
 import { homedir } from 'node:os';
-import { dirname, join } from 'node:path';
+import { dirname, join, relative, resolve } from 'node:path';
 
 // OMP rebinds the same factory to each in-process task. Only the main session owns the file.
 let active;
 const running = new WeakMap();
 const endedToolCallIds = new WeakMap();
 const sequences = new WeakMap();
+const projects = new WeakMap();
+const fingerprint = path => createHash('sha256').update(path).digest('hex');
+const safePath = path => path.length <= 240 && path.split('/').every(part =>
+  /^[a-zA-Z0-9_-][a-zA-Z0-9_ .-]*$/.test(part)
+  && !/(?:^env$|secret|credential|token|password|private|^id_|^kubeconfig|htpasswd|\.(?:key|pem|p12|pfx|jks)$)/i.test(part));
+
+function checkout(data, cwd) {
+  const cache = projects.get(data);
+  if (!cache || !cwd?.startsWith('/')) return;
+  if (cache.has(cwd)) return cache.get(cwd);
+  if (cache.size >= 128) { data.truncated = true; return; }
+  const pending = new Promise(done => {
+    execFile('git', ['rev-parse', '--path-format=absolute', '--show-toplevel', '--git-common-dir', '--show-prefix'],
+      { cwd, timeout: 3000, maxBuffer: 16384 }, (error, output) => {
+        if (error || active?.data !== data) return done(null);
+        const [root, common, rawPrefix, tail, ...extra] = output.split('\n');
+        if (!root.startsWith('/') || !common?.startsWith('/') || tail !== '' || extra.length) return done(null);
+        const prefix = rawPrefix.replace(/\/$/, '');
+        if (prefix && !safePath(prefix)) return done(null);
+        done({root, project: {repo: fingerprint(common), tree: fingerprint(root), prefix}});
+      });
+  });
+  cache.set(cwd, pending);
+  return pending;
+}
+
+function fileEvidence(data, ctx, call, args) {
+  if (!projects.has(data)) return;
+  let git;
+  const paths = new Set();
+  const add = path => {
+    if (typeof path === 'string' && path.length <= 4096 && path && !/[:\r\n\0\\]/.test(path)) paths.add(path);
+  };
+  if (call.tool === 'bash' && typeof args?.command === 'string' && !args.cwd) {
+    git = /^\s*git[ \t]+(add|am|apply|checkout|cherry-pick|commit|fetch|merge|mv|pull|push|rebase|reset|restore|revert|rm|stash|switch|worktree)(?=\s|$)/.exec(args.command)?.[1];
+    if (!git && /^\s*git\s+-/.test(args.command)) data.truncated = true;
+  } else if (call.tool === 'edit' || call.tool === 'write') {
+    add(args?.path);
+    if (call.tool === 'edit' && Array.isArray(args?.paths)) {
+      for (const path of args.paths.slice(0, 17)) add(path);
+    } else if (call.tool === 'edit' && typeof args?.input === 'string') {
+      for (const match of args.input.matchAll(/^(?:@@:open |\*\*\* (?:Update File|Add File|Delete File|Move to): )([^\r\n]+)|^\[([^\r\n\]]+?)#[a-fA-F0-9]{4}\]\r?$/gm)) {
+        add(match[1] ?? match[2]);
+        if (paths.size > 16) break;
+      }
+    }
+  }
+  if (!git && !paths.size) return;
+  const cwd = ctx.cwd;
+  checkout(data, cwd)?.then(info => {
+    if (!info || active?.data !== data) return;
+    const {root, project} = info;
+    if (project !== data.project) call.project = project;
+    if (git) call.git = git;
+    const base = join(root, project.prefix);
+    for (const raw of paths) {
+      const path = relative(root, resolve(base, raw));
+      if (!safePath(path) || !callFile(call.tool, {path})) continue;
+      if (call.paths?.length === 16) { data.truncated = true; break; }
+      (call.paths ??= []).push(path);
+    }
+    active.update();
+  });
+}
+
 function callFile(tool, args) {
   if (!['read', 'edit', 'write'].includes(tool) || typeof args?.path !== 'string') return null;
   const path = args.path.replace(/(?::(?:raw|\d+(?:[-+]\d*)?))+$/, '');
@@ -126,6 +191,7 @@ export function record(data, event, ctx, now) {
       const call = { id: `c${sequence.toString(36)}`, worker: id, tool: brief(event.toolName) || 'unknown',
         intent: brief(event.intent || event.args?.i), file: callFile(event.toolName, event.args),
         start: now, end: null, state: 'running' };
+      fileEvidence(data, ctx, call, event.args);
       retainCall(data, call);
       w.tools++;
       running.get(w).set(event.toolCallId, {tool: call.tool, intent: call.intent, since: now, call});
@@ -183,7 +249,7 @@ export function record(data, event, ctx, now) {
   if (data.review && kind === 'main') { w.status = 'blocked'; w.ended = null; }
 }
 
-const WATCH_VERSION = '1.2.0';
+const WATCH_VERSION = '1.3.0';
 
 export function createSampler() {
   let previous;
@@ -218,7 +284,11 @@ function publisher(terminal, path, session) {
     const active = data.workers.some(w => w.status === 'working');
     if (active || Math.abs(Date.now() - data.updated) >= 30000) flush();
   }, 5000).unref();
-  const stop = () => { clearInterval(heartbeat); clearTimeout(pending); };
+  const planPath = path + '.plan';
+  const clearPlan = () => {
+    try { unlinkSync(planPath); } catch (error) { if (error.code !== 'ENOENT') console.warn('Herdr plan cleanup:', error.message); }
+  };
+  const stop = () => { clearInterval(heartbeat); clearTimeout(pending); clearPlan(); };
   return { data, start() {
     flush();
     import('@oh-my-pi/pi-coding-agent').then(({ VERSION }) => {
@@ -230,6 +300,16 @@ function publisher(terminal, path, session) {
     const localHc = join(homedir(), '.local/bin/hc');
     execFile(existsSync(localHc) ? localHc : 'hc', ['label', terminal, `omp.watch=${path}`], { timeout: 5000 },
       error => { if (error) console.warn('Herdr label:', error.message); });
+  }, plan(request) {
+    clearPlan();
+    const content = request?.planContent;
+    if (!data.review || process.env.OMP_WATCH_PLAN_PREVIEW !== '1' || request?.sessionId !== session
+      || !session || !request.reviewId || typeof content !== 'string' || !content.trim() || content.length > 65536) return;
+    try {
+      writeFileSync(planPath, JSON.stringify({ version: 1, session, reviewId: request.reviewId, content }),
+        { mode: 0o600, flag: 'wx' });
+      data.review.inline = true;
+    } catch (error) { clearPlan(); console.warn('Herdr plan preview:', error.message); }
   }, update() { pending ??= setTimeout(flush, 300).unref(); }, stop, close() {
     stop();
     try { unlinkSync(path); } catch (error) { if (error.code !== 'ENOENT') console.warn('Herdr cleanup:', error.message); }
@@ -248,6 +328,12 @@ export default function watch(pi) {
       active?.stop();
       active = owner = publisher(terminal, path, ctx.sessionManager.getSessionId());
       record(active.data, event, ctx, Date.now());
+      if (active.data.review) active.plan(ctx.getPendingPlanReview?.());
+      const data = active.data;
+      projects.set(data, new Map());
+      checkout(data, ctx.cwd)?.then(info => {
+        if (info && active?.data === data) { data.project = info.project; active.update(); }
+      });
       active.start();
       return;
     }
@@ -259,6 +345,8 @@ export default function watch(pi) {
       return;
     }
     record(active.data, event, ctx, Date.now());
+    if (event.type === 'plan_review_requested') active.plan(event);
+    if (event.type === 'plan_review_resolved' && !active.data.review) active.plan(null);
     active.update();
   }
   for (const name of ['session_start', 'session_switch', 'session_shutdown', 'agent_start', 'agent_end',

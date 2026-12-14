@@ -43,5 +43,18 @@ export function decode(raw, address) {
   if (calls !== undefined && !(Array.isArray(calls) && calls.length <= 100 && calls.every(c =>
     short(c?.id) && short(c.worker) && short(c.tool) && nullable(c.intent) && nullable(c.file) && time(c.start)
     && (c.state === 'running' ? c.end === null : ['ok', 'error', 'interrupted'].includes(c.state) && time(c.end) && c.end >= c.start)))) delete s.calls;
+  const id = value => string(value) && /^[0-9a-f]{64}$/.test(value);
+  const path = value => string(value) && value.length <= 240 && value.split('/').every(part =>
+    /^[a-zA-Z0-9_-][a-zA-Z0-9_ .-]*$/.test(part));
+  const project = p => id(p?.repo) && id(p.tree) && (p.prefix === '' || path(p.prefix));
+  if (!project(s.project)) delete s.project;
+  for (const c of s.calls ?? []) {
+    const known = c.project === undefined ? !!s.project : project(c.project);
+    if (!known) delete c.project;
+    if (!known || !['edit', 'write'].includes(c.tool) || !Array.isArray(c.paths)
+      || c.paths.length > 16 || !c.paths.every(path)) delete c.paths;
+    if (!known || c.tool !== 'bash' || !short(c.git) || !/^[a-z-]+$/.test(c.git)) delete c.git;
+  }
+  if (s.review && (s.review.inline !== true || !short(s.review.id) || !s.review.id)) delete s.review.inline;
   return s;
 }

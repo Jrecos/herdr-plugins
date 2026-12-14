@@ -15,8 +15,12 @@ import { resources } from './resources.js';
 import { board } from './board.js';
 import { spawn, initSpawn } from './spawn.js';
 import { handoff, initHandoff } from './handoff.js';
+import { diffs, initDiffs, tickDiffs } from './diffs.js';
+import { conflicts } from './conflicts.js';
+import { review, initReview } from './review.js';
 
 const tabs = { Progress: progress, Board: board, Inbox: inbox, Radar: radar, Spawn: spawn, Handoff: handoff,
+  Diffs: diffs, Conflicts: conflicts, Review: review,
   Fleet: fleet, Resources: resources, Cards: cards, Inspector: inspector, Timeline: timeline, Usage: usage, Plans: plan };
 const inventory = `bin="$HOME/.local/bin/omp"
 if [ ! -x "$bin" ]; then bin=$(command -v omp) || bin=; fi
@@ -43,6 +47,8 @@ export default class Watch extends View {
     if (checking()) return;
     this.views.Spawn = initSpawn();
     this.views.Handoff = initHandoff();
+    this.views.Diffs = initDiffs();
+    this.views.Review = initReview();
     this.load(cx);
     cx.timer.every(2000, cx => { if (window()?.visible) this.load(cx); });
     cx.spawn(async cx => {
@@ -131,11 +137,14 @@ export default class Watch extends View {
       });
     }
     for (const key of this.cache.keys()) if (!live.has(key)) this.cache.delete(key);
+    if (this.tab === 'Diffs' && !this.picking) {
+      const { selected, sessions } = this.selection(now);
+      tickDiffs({ now, selected, sessions, state: this.views.Diffs }, cx);
+    }
     this.redraw(cx);
   }
 
-  render() {
-    const now = Date.now();
+  selection(now) {
     const listed = new Map(agents().map(a => [a.address, a]));
     const sessions = [];
     for (const term of terminals()) {
@@ -163,6 +172,15 @@ export default class Watch extends View {
     const rank = s => s.status === 'blocked' || s.snapshot?.review ? 0 : s.snapshot ? 1 : s.status === 'working' ? 2 : 3;
     sessions.sort((a, b) => rank(a) - rank(b));
     const selected = sessions.find(s => s.address === this.address) ?? sessions.find(s => s.snapshot) ?? sessions[0];
+    return { selected, sessions };
+  }
+
+  render() {
+    const now = Date.now();
+    const { selected, sessions } = this.selection(now);
+    for (const name of ['Diffs', 'Review']) {
+      if (this.views[name]) this.views[name].active = this.tab === name && !this.picking;
+    }
     if (selected?.address !== this.address) this.address = selected?.snapshot ? selected.address : undefined;
     const button = (id, label, fn, active = false) => div().id(id).cursor_pointer().flex_none().px(9).py(5).rounded(5)
       .bg(active ? t.selected : t.popover).text_color(active ? t.accent : t.foreground).hover(el => el.bg(t.hover))
