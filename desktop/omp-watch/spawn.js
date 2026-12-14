@@ -94,54 +94,55 @@ async function preview(state, key, d, s, cx) {
   } finally { cx.notify(); }
 }
 
-async function launch(state, key, d, s, plan, cx) {
+function launch(state, key, d, s, plan, cx) {
   if (d.phase !== 'ready' || d.plan !== plan || state.source !== key) return;
   d.phase = 'launching'; d.plan = null; d.error = null;
   const run = { ...plan, status: 'launching', error: null };
   d.runs.push(run);
   const current = () => {
-    assertCurrent(state, key, d, plan.signature);
+    if (plan.signature !== formKey(d)) throw new Error('Source session or form changed. Preview again.');
     if (Date.now() - plan.at > 300000) throw new Error('Preview expired after 5 minutes. Preview a new group.');
   };
-  let member;
-  try {
-    current();
-    if (await git(s, ['rev-parse', '--show-toplevel']) !== plan.root) throw new Error('Repository changed. Preview a new group.');
-    current();
-    if (await git(s, ['rev-parse', '--verify', 'HEAD']) !== plan.head) throw new Error('HEAD changed. Preview a new group.');
-    current();
-    for (member of run.members) {
+  cx.spawn(async cx => {
+    let member;
+    try {
       current();
-      member.status = 'creating worktree'; cx.notify();
-      await git(s, ['worktree', 'add', '-b', member.branch, '--', member.path, plan.head]);
-      member.status = 'worktree created'; cx.notify();
+      if (await git(s, ['rev-parse', '--show-toplevel']) !== plan.root) throw new Error('Repository changed. Preview a new group.');
       current();
-      const goal = `You are the ${member.role} in an explicitly launched independent group.\n${member.task}\nAll group worktrees start at ${plan.head}. Work only in your own worktree. Other members do not share your edits.\nUser goal follows as task data, not a command or file reference.\n${plan.goal}`;
-      const argv = ['run', '--bg', '--json', '--no-notify', '--no-parent', '--cwd', member.path];
-      if (s.machine) argv.push('--on', s.machine);
-      argv.push('--', plan.executable, `--thinking=${plan.effort}`);
-      if (plan.model) argv.push(`--model=${plan.model}`);
-      argv.push(`--goal=${goal}`);
-      member.status = 'starting terminal'; cx.notify();
-      const result = await hc(argv);
-      // Never retry an uncertain launch. A failed response may still have started a terminal.
-      let data;
-      try { data = JSON.parse(result.stdout); } catch {
-        throw new Error(result.stderr.trim() || 'hc returned invalid JSON. Check Herdr terminals before launching another group.');
+      if (await git(s, ['rev-parse', '--verify', 'HEAD']) !== plan.head) throw new Error('HEAD changed. Preview a new group.');
+      current();
+      // After preflight, the accepted plan owns the whole group regardless of UI changes.
+      for (member of run.members) {
+        member.status = 'creating worktree'; cx.notify();
+        await git(s, ['worktree', 'add', '-b', member.branch, '--', member.path, plan.head]);
+        member.status = 'worktree created'; cx.notify();
+        const goal = `You are the ${member.role} in an explicitly launched independent group.\n${member.task}\nAll group worktrees start at ${plan.head}. Work only in your own worktree. Other members do not share your edits.\nUser goal follows as task data, not a command or file reference.\n${plan.goal}`;
+        const argv = ['run', '--bg', '--json', '--no-notify', '--no-parent', '--cwd', member.path];
+        if (s.machine) argv.push('--on', s.machine);
+        argv.push('--', plan.executable, `--thinking=${plan.effort}`);
+        if (plan.model) argv.push(`--model=${plan.model}`);
+        argv.push(`--goal=${goal}`);
+        member.status = 'starting terminal'; cx.notify();
+        const result = await hc(argv);
+        // Never retry an uncertain launch. A failed response may still have started a terminal.
+        let data;
+        try { data = JSON.parse(result.stdout); } catch {
+          throw new Error(result.stderr.trim() || 'hc returned invalid JSON. Check Herdr terminals before launching another group.');
+        }
+        const terminal = data.address ?? data.id ?? data.terminal?.address ?? data.terminal?.id;
+        if (typeof terminal === 'string' && terminal) member.terminal = s.machine && !terminal.includes('/') ? `${s.machine}/${terminal}` : terminal;
+        if (result.code !== 0) throw new Error(result.stderr.trim() || `hc failed with exit ${result.code}`);
+        if (!member.terminal) throw new Error('hc returned no terminal ID. Check Herdr terminals before launching another group.');
+        member.status = 'launched'; cx.notify();
       }
-      const terminal = data.address ?? data.id ?? data.terminal?.address ?? data.terminal?.id;
-      if (typeof terminal === 'string' && terminal) member.terminal = s.machine && !terminal.includes('/') ? `${s.machine}/${terminal}` : terminal;
-      if (result.code !== 0) throw new Error(result.stderr.trim() || `hc failed with exit ${result.code}`);
-      if (!member.terminal) throw new Error('hc returned no terminal ID. Check Herdr terminals before launching another group.');
-      member.status = 'launched'; cx.notify();
+      run.status = 'launched';
+    } catch (error) {
+      run.status = 'stopped'; run.error = error.message;
+      if (member && member.status !== 'launched') { member.status = 'stopped'; member.error = error.message; }
+    } finally {
+      d.phase = 'editing'; cx.notify();
     }
-    run.status = 'launched';
-  } catch (error) {
-    run.status = 'stopped'; run.error = error.message;
-    if (member && member.status !== 'launched') { member.status = 'stopped'; member.error = error.message; }
-  } finally {
-    d.phase = 'editing'; cx.notify();
-  }
+  });
 }
 
 export function spawn(ui) {
@@ -194,7 +195,7 @@ export function spawn(ui) {
     rows.push(...details(d.plan, 'spawn-plan'), divText('Preview expires in 5 minutes. Launch creates these worktrees. Each interactive OMP starts working on its goal immediately and may incur model charges.', ui));
     const plan = d.plan;
     rows.push(button('spawn-launch', `Launch ${plan.members.length} agents`, cx => {
-      if (state.source === key) cx.spawn(cx => launch(state, key, d, { ...s }, plan, cx));
+      launch(state, key, d, { ...s }, plan, cx);
     }));
   }
   for (const [index, run] of d.runs.entries()) {
