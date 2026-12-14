@@ -85,11 +85,13 @@ Use the session selector to switch feeds. A local terminal such as `t1` and a re
 3. Choose **Preview group**. Check the machine, project, commit, model, roles and worktree paths. Only the committed tree is shared. The reviewer does **not** see the builder's uncommitted changes.
 4. Launch only if the preview matches your intent. Each role starts working immediately in its own branch and worktree. Model charges can apply. Instructions to a role do not enforce read-only access.
 
+You can switch to Board while the group starts. Switching tabs does not cancel the launch or redirect the remaining agents to another project.
+
 Keep secrets out of goals. They travel in command arguments and can appear in process listings. If a launch stops partway, check the listed worktrees and `hc ls --all` before trying again. Watch does not merge, push, delete worktrees or automatically retry a failed launch. Use `git worktree list` to locate the checkouts.
 
 **Handoff** prepares a brief for a different OMP session. Select **Start clean handoff** to discard the previous draft and choose a receiver. Enter a summary and next action. Add decisions and paths as needed. Review the exact text, including unfinished tasks, before copying. File basenames are opt-in hints, not verified paths. Cross-machine handoffs do not copy files or grant access to a repository.
 
-**Copy & open target** replaces the system clipboard and opens the receiving terminal. Check the destination and its current prompt before you paste. You decide whether to submit. Other apps may read the clipboard.
+**Copy & open target** checks both sessions again before replacing the system clipboard and opening the receiving terminal. If either session has changed, review a new preview. Check the destination and its current prompt before you paste. You decide whether to submit. Other apps may read the clipboard.
 
 ### Investigate a running session
 
