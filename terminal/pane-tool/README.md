@@ -7,7 +7,7 @@ A command such as `node /usr/local/bin/relay config` produces `relay config` wit
 
 ## Requirements
 
-- Classic terminal Herdr, not Herdr.app or herdr-core. The manifest requires 0.7.0 or later. The CLI and sidebar contracts were checked against [v0.9.0](https://github.com/herdrdev/herdr/tree/v0.9.0).
+- Classic terminal Herdr 0.7.4 or later for custom metadata tokens. This plugin does not run in Herdr.app or herdr-core.
 - Python 3 on the Herdr server's `PATH`.
 - `herdr` on the hook process's `PATH`, or `HERDR_BIN_PATH` set to its executable.
 - Foreground process information must be available to that server. This plugin does not query remote machines itself.
@@ -37,8 +37,10 @@ herdr server reload-config
 ## Use
 
 Focus a pane after installation. Pane creation, agent detection, and agent status changes also refresh labels.
-Each hook reads `herdr api snapshot`. A detected `agent` wins. Otherwise, the hook calls `herdr pane process-info` and reads the last foreground process.
-It reports the `tool` metadata token with source `user:pane-tool`. Reference it as `$tool` in sidebar rows.
+A sweep reads `herdr api snapshot`. A detected `agent` wins. Otherwise, the sweep calls `herdr pane process-info` and reads the last foreground process.
+It reports the `tool` metadata token with source `user:pane-tool` for each pane whose token in the snapshot differs from the label. Matching panes are not written. Reference the token as `$tool` in sidebar rows.
+
+Only one refresh runs at a time per server. Events that arrive during a refresh request one more pass over the latest snapshot. Separate Herdr sessions refresh independently, even when both sockets are named `herdr.sock`.
 
 The fallback strips option-looking words and leading runtime or launcher names. It keeps the command basename and its next non-absolute argument, truncated to 24 characters.
 An empty label clears the token. `herdr` and a bare login shell such as `-zsh` are hidden.
@@ -51,13 +53,20 @@ python3 terminal/pane-tool/scripts/tool.py --demo
 
 The self-check covers interpreter stripping, subcommands, empty commands, shell suppression, and detected-agent precedence. It does not invoke Herdr.
 
+```sh
+python3 terminal/pane-tool/test-tool.py
+```
+
+The test replaces `herdr` with a script that holds the first sweep on an old snapshot, starts three hooks on a newer one, and checks that they exit at once, that the held sweep runs exactly once more, that unchanged panes are not written, and that the final writes come from the newer snapshot.
+
 ## Limits
 
 **Command arguments can appear in the sidebar.** Do not put secrets in the first displayed argument.
 The fallback splits text on whitespace, not shell syntax. Quoted paths, interpreter flags with values, and launcher chains can produce incomplete labels.
 A plain shell without a command is hidden, but shell command strings can become labels.
-The hook refreshes every pane, with extra process-info calls for undetected agents. It does not watch process changes continuously.
-A failed CLI call can leave old metadata visible. Concurrent hooks do not use sequence numbers.
+A sweep refreshes every pane, with a process-info call for each pane without a detected agent, even when its label is unchanged. It does not watch process changes continuously.
+Herdr does not time out hook processes, but it refuses new plugin commands while 32 are in flight across all plugins. Each CLI call here gives up after 10 seconds and counts as empty: an empty snapshot ends the sweep without writes, an empty process-info clears that pane's token, and a failed report leaves the old token visible until the next event.
+The hook keeps its lock files under `HERDR_PLUGIN_STATE_DIR`. Without that variable it uses `~/.local/state/herdr/plugins/pane-tool`.
 
 ## Remove
 
