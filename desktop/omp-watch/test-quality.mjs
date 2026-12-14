@@ -15,7 +15,8 @@ if (process.argv[2] !== '--fixture') {
     const bin = join(home, '.local/bin');
     mkdirSync(bin, {recursive: true});
     writeFileSync(join(bin, 'hc'), '#!/bin/sh\nprintf %s "${3#omp.watch=}" > "$HOME/label"\n', {mode: 0o700});
-    execFileSync(process.execPath, [import.meta.filename, '--fixture'], {
+    const flags = process.versions.bun ? ['--no-install'] : [];
+    execFileSync(process.execPath, [...flags, import.meta.filename, '--fixture'], {
       cwd: join(home, 'src'), env: { PATH: process.env.PATH, HOME: home, HC_TERMINAL_ID: 'ta' }, timeout: 10000,
     });
   } finally { rmSync(home, {recursive: true, force: true}); }
@@ -38,7 +39,7 @@ if (process.argv[2] !== '--fixture') {
     }
     assert.fail('Expected snapshot update');
   }
-  await until(s => s.project && s.calls[0].paths);
+  await until(s => s.project && s.calls[0]?.paths);
   assert.deepEqual(read().calls[0].paths, ['src/early.js', 'src/other.js']);
   assert.equal(read().project.prefix, 'src');
   send('session_switch');
