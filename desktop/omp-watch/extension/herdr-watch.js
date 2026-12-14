@@ -2,7 +2,7 @@ import { execFile } from 'node:child_process';
 import { randomUUID } from 'node:crypto';
 import { existsSync, mkdirSync, renameSync, unlinkSync, writeFileSync } from 'node:fs';
 import { homedir } from 'node:os';
-import { join } from 'node:path';
+import { dirname, join } from 'node:path';
 
 // OMP rebinds the same factory to each in-process task. Only the main session owns the file.
 let active;
@@ -14,6 +14,7 @@ function showRunning(w) {
   w.tool = current?.tool ?? null;
   w.intent = current?.intent ?? null;
   w.status = blocked ? 'blocked' : 'working';
+  w.since = blocked?.since ?? null;
 }
 const brief = value => typeof value === 'string' ? value.replace(/\s+/g, ' ').slice(0, 120) : null;
 
@@ -28,7 +29,8 @@ export function record(data, event, ctx, now) {
       data.workers.splice(old, 1);
     }
     w = { id, parent: kind === 'main' ? null : parentId || 'Main', started: now, ended: null,
-      status: ctx.isIdle() ? 'idle' : 'working', tools: 0, progress: null, tool: null, intent: null };
+      status: ctx.isIdle() ? 'idle' : 'working', tools: 0, progress: null, tool: null, intent: null, since: null,
+      tokens: null, window: null, cost: null };
     data.workers.push(w);
     running.set(w, new Map());
   }
@@ -48,17 +50,19 @@ export function record(data, event, ctx, now) {
     case 'session_start': case 'session_switch': {
       if (kind === 'main') {
         const review = ctx.getPendingPlanReview?.();
-        if (review) data.review = {id: review.reviewId, title: brief(review.title)};
+        if (review) data.review = {id: review.reviewId, title: brief(review.title), since: null};
       }
       emit(w.status === 'idle' ? 'idle' : 'start', 'Session opened');
       break;
     }
     case 'agent_start':
-      w.started = now; w.ended = null; w.status = 'working'; w.intent = null;
+      // A resumed worker never ended its previous turn; its old calls are gone.
+      running.get(w).clear(); showRunning(w);
+      w.started = now; w.ended = null;
       emit('start', 'Turn started'); break;
     case 'tool_execution_start':
       w.tools++;
-      running.get(w).set(event.toolCallId, {tool: brief(event.toolName), intent: brief(event.intent || event.args?.i)});
+      running.get(w).set(event.toolCallId, {tool: brief(event.toolName), intent: brief(event.intent || event.args?.i), since: now});
       showRunning(w);
       emit(event.toolName === 'ask' ? 'blocked' : 'tool', [event.toolName, event.intent].filter(Boolean).join(' · ')); break;
     case 'tool_execution_end': {
@@ -74,16 +78,18 @@ export function record(data, event, ctx, now) {
       break;
     }
     case 'plan_review_requested':
-      data.review = { id: event.reviewId, title: brief(event.title) };
+      data.review = { id: event.reviewId, title: brief(event.title), since: now };
       w.ended = null; w.status = 'blocked'; emit('review', event.title); break;
     case 'plan_review_resolved':
       if (data.review?.id === event.reviewId) {
-        data.review = null; w.status = ctx.isIdle() ? 'idle' : 'working';
+        data.review = null;
+        showRunning(w);
+        if (!running.get(w).size && ctx.isIdle()) w.status = 'idle';
         w.ended = w.status === 'idle' ? now : null; emit('result', 'Review closed');
       }
       break;
     case 'tool_approval_requested':
-      running.get(w).set(`approval:${event.approvalId}`, {tool: brief(event.toolName), approval: true});
+      running.get(w).set(`approval:${event.approvalId}`, {tool: brief(event.toolName), approval: true, since: now});
       showRunning(w); emit('blocked', event.toolName); break;
     case 'tool_approval_resolved':
       running.get(w).delete(`approval:${event.approvalId}`);
@@ -92,15 +98,14 @@ export function record(data, event, ctx, now) {
       const last = event.messages?.findLast(m => m.role === 'assistant');
       w.status = last?.stopReason === 'error' ? 'error' : last?.stopReason === 'aborted' ? 'idle' : 'done';
       running.get(w).clear();
-      w.ended = now; w.tool = null; w.intent = null; emit(w.status, last?.stopReason || 'Turn finished'); break;
+      w.ended = now; w.tool = null; w.intent = null; w.since = null;
+      emit(w.status, last?.stopReason || 'Turn finished'); break;
     }
   }
   if (data.review && kind === 'main') { w.status = 'blocked'; w.ended = null; }
 }
 
-function publisher(terminal, session) {
-  const dir = join(homedir(), '.cache', 'herdr-omp');
-  const path = join(dir, `${terminal}-${randomUUID()}.json`);
+function publisher(terminal, path, session) {
   const data = { version: 1, terminal, session, review: null, workers: [], events: [], truncated: false };
   let pending;
   const flush = () => {
@@ -110,15 +115,17 @@ function publisher(terminal, session) {
       renameSync(path + '.tmp', path);
     } catch (error) { console.warn('Herdr snapshot:', error.message); }
   };
-  mkdirSync(dir, { recursive: true, mode: 0o700 });
+  mkdirSync(dirname(path), { recursive: true, mode: 0o700 });
   const heartbeat = setInterval(flush, 30000).unref();
+  const stop = () => { clearInterval(heartbeat); clearTimeout(pending); };
   return { data, start() {
     flush();
+    // Every session of this process labels the same path, so late hc completions cannot point at a stale file.
     const localHc = join(homedir(), '.local/bin/hc');
     execFile(existsSync(localHc) ? localHc : 'hc', ['label', terminal, `omp.watch=${path}`], { timeout: 5000 },
       error => { if (error) console.warn('Herdr label:', error.message); });
-  }, update() { pending ??= setTimeout(flush, 300).unref(); }, close() {
-    clearInterval(heartbeat); clearTimeout(pending);
+  }, update() { pending ??= setTimeout(flush, 300).unref(); }, stop, close() {
+    stop();
     try { unlinkSync(path); } catch (error) { if (error.code !== 'ENOENT') console.warn('Herdr cleanup:', error.message); }
   } };
 }
@@ -126,13 +133,14 @@ function publisher(terminal, session) {
 export default function watch(pi) {
   const terminal = process.env.HC_TERMINAL_ID;
   if (!/^t[0-9a-z]+$/.test(terminal ?? '')) return;
-  let owner;
+  const path = join(homedir(), '.cache', 'herdr-omp', `${terminal}-${randomUUID()}.json`);
+  let owner = active;
   function observe(event, ctx) {
     if (!ctx.agent) return;
     const main = ctx.agent.kind === 'main';
     if (main && (event.type === 'session_start' || event.type === 'session_switch')) {
-      active?.close();
-      active = owner = publisher(terminal, ctx.sessionManager.getSessionId());
+      active?.stop();
+      active = owner = publisher(terminal, path, ctx.sessionManager.getSessionId());
       record(active.data, event, ctx, Date.now());
       active.start();
       return;

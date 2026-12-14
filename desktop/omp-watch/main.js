@@ -36,8 +36,19 @@ export default class Watch extends View {
     });
   }
 
+  redraw(cx) {
+    if (this.redrawPending) return;
+    this.redrawPending = true;
+    cx.timer.after(40, cx => {
+      this.redrawPending = false;
+      cx.notify();
+    });
+  }
+
   load(cx) {
     const live = new Set();
+    const now = Date.now();
+    const statuses = new Map(agents().map(a => [a.address, a.status]));
     for (const term of terminals()) {
       if (term.state !== 'live') continue;
       const file = source(term, home());
@@ -46,21 +57,27 @@ export default class Watch extends View {
       const key = term.address;
       live.add(key);
       if (this.pending.has(key)) continue;
+      const cached = this.cache.get(key);
+      const status = statuses.get(key) ?? term.status;
+      if (cached?.path === path && cached.status === status && now < cached.nextRead) continue;
       this.pending.add(key);
       cx.spawn(async cx => {
         try {
           const raw = await readTextFile(path, { on });
-          this.cache.set(key, { path, snapshot: raw && decode(raw, key), reason: 'Snapshot missing' });
+          const snapshot = raw && decode(raw, key);
+          const quiet = (status === 'idle' || status === 'done') && snapshot && !snapshot.review
+            && snapshot.workers.every(w => w.status === 'idle' || w.status === 'done');
+          this.cache.set(key, { path, snapshot, status, nextRead: quiet ? now + 6000 : now, reason: 'Snapshot missing' });
         } catch {
           this.cache.set(key, { path, reason: 'Cannot read OMP snapshot' });
         } finally {
           this.pending.delete(key);
-          cx.notify();
+          this.redraw(cx);
         }
       });
     }
     for (const key of this.cache.keys()) if (!live.has(key)) this.cache.delete(key);
-    cx.notify();
+    this.redraw(cx);
   }
 
   render() {
@@ -85,8 +102,8 @@ export default class Watch extends View {
     }
     const rank = s => s.status === 'blocked' || s.snapshot?.review ? 0 : s.snapshot ? 1 : s.status === 'working' ? 2 : 3;
     sessions.sort((a, b) => rank(a) - rank(b));
-    const selected = this.address ? sessions.find(s => s.address === this.address) : sessions.find(s => s.snapshot) ?? sessions[0];
-    if (selected?.snapshot) this.address = selected.address;
+    const selected = sessions.find(s => s.address === this.address) ?? sessions.find(s => s.snapshot) ?? sessions[0];
+    if (selected?.address !== this.address) this.address = selected?.snapshot ? selected.address : undefined;
     const button = (id, label, fn, active = false) => div().id(id).cursor_pointer().flex_none().px(9).py(5).rounded(5)
       .bg(active ? t.selected : t.popover).text_color(active ? t.accent : t.foreground).hover(el => el.bg(t.hover))
       .on_click((_, cx) => { fn(); cx.notify(); }).child(label);
@@ -104,7 +121,7 @@ export default class Watch extends View {
       .child(h_flex().items_center().gap(10).flex_none()
         .child(text('OMP watch', t.accent).font_bold())
         .child(button('sessions', selected ? `${selected.address} ▾` : 'Sessions', () => { this.picking = !this.picking; }, this.picking))
-        .child(text(selected?.title || (sessions.length ? 'Select a session' : 'No active agent'), t.muted).flex_1())
+        .child(text(selected ? selected.title || 'Untitled session' : 'No active agent', t.muted).flex_1())
         .child(button('close', 'Close', () => closeOverlay(props().overlay))))
       .child(h_flex().gap(5).flex_none().children(Object.keys(tabs).map(tab => button(`tab-${tab}`, tab, () => {
         this.tab = tab; this.picking = false;

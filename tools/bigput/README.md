@@ -53,11 +53,21 @@ Replace `relay/sample` with an existing remote terminal address. This command tr
 
 The wrapper intercepts only four arguments matching `put --json <machine>/<terminal> <existing-file>`, and only when the file exceeds 8 MiB. All other calls execute the real core unchanged.
 
-For a large file, the wrapper attempts a local copy-on-write clone. If cloning fails, it reads the original. It puts the first 6 MiB, appends chunks of up to 6 MiB with `exec --stdin`, then compares the remote byte count with the original size. On success, it emits the first put's JSON reply with `bytes` updated to the full size.
+For a large file, the wrapper attempts a local copy-on-write clone. If cloning fails, it reads the original. The clone and the first chunk use separate temporary directories, so filenames such as `src` cannot overwrite the clone. It preserves the original basename when it puts the first 6 MiB, appends chunks of up to 6 MiB with `exec --stdin`, then compares the remote byte count with the original size. On success, it emits the first put's JSON reply with `bytes` updated to the full size.
 
 On failure or a handled signal, it attempts to remove the remote partial file and removes its local temporary directory. A failed append exits 5. Interrupt exits 130. TERM and HUP exit 143. A failure in the initial core call retains that call's exit status. Cleanup cannot guarantee removal if the remote machine is unreachable or the process is killed without a handled signal.
 
 There is no progress display or checksum in the wrapper. The byte-count check does not detect same-size corruption. If cloning fails, keep the original file unchanged throughout the transfer. Each append has a 600-second timeout. The wrapper does not retry or resume.
+
+## Run the local regression test
+
+On macOS with Python 3, run this from the repository root:
+
+```sh
+python3 tools/bigput/test-local.py
+```
+
+The test uses a local core substitute and temporary files. It requires a filesystem that supports `cp -c`. It checks cloned uploads named `src`, `SRC`, `sRc`, and other basenames for byte identity, basename preservation, and cleanup after success or append failure. It does not connect to Herdr.
 
 ## Run the optional remote test
 

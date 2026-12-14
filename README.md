@@ -104,10 +104,18 @@ The extension keeps a bounded summary on the machine running OMP. The desktop re
 
 Each folder owns its source and install guide. For a fix, include the host OS, Herdr flavor and version, a small fictional reproduction, and the check you ran. For a performance change, report the workload and before/after measurements. A screenshot should show only the example workspace.
 
+Run the desktop and terminal checks locally with Bun, Node 22.15 or later, and Python 3. They do not need a running Herdr server.
+
 ```sh
 bun desktop/omp-watch/test-watch.mjs
+bun desktop/omp-watch/test-refresh.mjs
+node desktop/agents-plus/test-agents.mjs
+node desktop/files-md/test-files-md.mjs
+node desktop/files-menu/test-paths.mjs
 python3 terminal/agent-rollup/scripts/rollup.py --demo
 python3 terminal/pane-tool/scripts/tool.py --demo
+python3 terminal/agent-rollup/test-rollup.py
+python3 terminal/pane-tool/test-tool.py
 ```
 
 For desktop changes, run `herdr-app check` on a **copy** of the mod and open it in a test layout. The checker can generate local editor files. Bigput's [remote test](tools/bigput/README.md#run-the-optional-remote-test) transfers real data and requires an explicit machine.

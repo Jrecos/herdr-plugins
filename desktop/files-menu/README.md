@@ -57,11 +57,21 @@ The menu reveals the Files panel and sends `files-md.open` through Herdr's share
 
 ## Limits
 
-The menu requests 300 lines through `hc read --json`. It recognizes only absolute and `~/` paths without whitespace. It strips common trailing punctuation, checks at most the last 30 unique candidates, and shows up to six existing paths in reverse discovery order. Relative paths, Windows drive paths, and paths with spaces are not supported.
+The menu requests 300 lines through `hc read --json`. It recognizes only absolute and `~/` paths without whitespace, including paths wrapped in backticks. It strips common trailing punctuation, checks at most the last 30 unique candidates, and shows up to six existing paths in reverse discovery order. If a candidate does not exist, it removes a trailing `:line`, `:line:column`, or `:line:text` suffix and checks again in the same host call. Existing paths that contain colons take priority. Relative paths, Windows drive paths, and paths with spaces are not supported.
 
 Path discovery reads terminal output and checks file existence. It does not execute text printed by the terminal. Choosing **Download** uses files-md's macOS download workflow. Choosing **View** opens its editor, where Save and Overwrite can change files.
 
 The layout IDs and shared-state key are fixed in this package. A custom layout with other IDs needs a source edit or matching layout nodes. Herdr.app API changes can break cloned menu actions.
+
+## Test locally
+
+With Node 22.15 or later, run this from the repository root. The test uses temporary local files and does not connect to Herdr.app.
+
+```sh
+node desktop/files-menu/test-paths.mjs
+```
+
+It checks backticks, grep and compiler locations, literal colon paths, and one host check per menu.
 
 ## Remove
 

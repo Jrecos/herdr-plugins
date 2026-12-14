@@ -96,18 +96,22 @@ export default class Menu extends View {
         if (screen.code !== 0) throw new Error(screen.stderr || "Cannot read terminal");
         const text = JSON.parse(screen.stdout).text ?? "";
         const candidates = new Set();
-        for (const match of text.matchAll(/(?:^|[^:\w./])((?:\/|~\/)[^\s<>|]+?)(?=\s|$)/g)) {
-          const path = match[1].replace(/[.,;:)\]'"]+$/, "");
+        for (const match of text.matchAll(/(?:^|[^:\w./])((?:\/|~\/)[^\s<>|]+?)(?=[\s<>|]|$)/g)) {
+          const path = match[1].replace(/[.,;:)\]'"`]+$/, "");
           candidates.delete(path); candidates.add(path);
         }
-        const result = await exec("sh", ["-c", 'for p do case $p in "~/"*) p="$HOME/${p#\\~/}";; esac; if [ -f "$p" ]; then printf "f\\0%s\\0" "$p"; elif [ -d "$p" ]; then printf "d\\0%s\\0" "$p"; fi; done', "files-menu", ...[...candidates].slice(-30)], { on: this.on });
+        // Try each literal path, then numeric suffix boundaries right to left; empty args separate candidates.
+        const paths = [...candidates].slice(-30).flatMap(path => [path, ...Array.from(path.matchAll(/:\d+(?=:|$)/g), match => path.slice(0, match.index)).reverse(), ""]);
+        const result = await exec("sh", ["-c", 'found=; for p do if [ -z "$p" ]; then found=; continue; fi; [ -z "$found" ] || continue; case $p in "~/"*) p="$HOME/${p#\\~/}";; esac; if [ -f "$p" ]; then printf "f\\0%s\\0" "$p"; found=1; elif [ -d "$p" ]; then printf "d\\0%s\\0" "$p"; found=1; fi; done', "files-menu", ...paths], { on: this.on });
         if (result.code !== 0) throw new Error(result.stderr || "Cannot check paths");
         const fields = result.stdout.split("\0");
-        for (let i = 0; i + 1 < fields.length; i += 2) {
+        const seen = new Set();
+        for (let i = fields.length - 3; i >= 0 && this.found.length < 6; i -= 2) {
           const path = fields[i + 1];
+          if (seen.has(path)) continue;
+          seen.add(path);
           this.found.push({ path, name: path.replace(/\/+$/, "").split("/").pop() || "/", kind: fields[i] === "d" ? "dir" : "file" });
         }
-        this.found = this.found.slice(-6).reverse();
       } catch (e) { this.findError = String(e); }
       finally { this.looking = false; this.at = 0; cx.notify(); }
     });

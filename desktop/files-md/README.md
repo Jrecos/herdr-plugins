@@ -39,22 +39,32 @@ Back up your personal layout first. If you only have shipped layouts, `herdr-app
 - Open the Files panel. It follows the focused pane's folder by default.
 - Click a folder to expand it. Click its `↗` button to make it the browse root.
 - Click the path to enter an absolute path or a `~/` path on the current machine. Press Enter to open it. Escape cancels.
-- Use `↑` for the parent folder and `⌂` to follow the pane again. Pinned roots are separate for each space.
+- Use `↑` for the parent folder and `⌂` to follow the pane again. Pinned roots are separate for each space and machine. If focus changes while a path is opening, select the intended machine and open the path again.
 - Click a text file to edit it. Markdown opens as a preview. Choose **Source** to edit Markdown. YAML front matter is hidden in the preview.
 - Choose **Save** or press Cmd+S. On a disk conflict, **Reload** discards the draft and **Overwrite** replaces the disk contents.
-- Choose **Download** to copy a file into your Mac's `~/Downloads` and reveal it in Finder. Existing names get a numeric suffix instead of being overwritten.
+- Choose **Download** to copy a file into your Mac's `~/Downloads` and reveal it in Finder. Existing names, including folders and symlinks, get a numeric suffix instead of being overwritten.
 
 ## Limits and safety
 
 The tree shows at most 500 entries per folder and 5,000 entries total. It stops descending past depth 40, counting the root as zero. It hides `.git`. Git status markers require `git` on the browsed machine.
 
-Text editing stops at 400,000 JavaScript string units. Larger text is read-only and its source view is truncated. Binary files have no text preview. Herdr's file-read limit still applies.
+Files over 400,000 JavaScript string units open read-only with a truncated source view. A draft that grows past that limit while you edit it stays editable and saves in full, including after you navigate away and back. Binary files have no text preview. Herdr's file-read limit still applies.
 
-Drafts survive navigation and space changes within the running mod. They are not persisted across reloads or app restarts. Save before either action. Local folders use a watcher. All folders also refresh every ten seconds.
+Drafts survive navigation and space changes within the running mod. They are not persisted across reloads or app restarts. Save before either action. Local folders use a watcher, released when you browse elsewhere. All folders also refresh every ten seconds.
 
 Local saves use Herdr's snapshot check. Remote saves compare the disk text before replacing a temporary file over the resolved target. Another writer can still change the remote file between comparison and replacement. Remote replacement preserves the mode, not all filesystem metadata or hard-link relationships. Do not use this editor for files that concurrent tools rewrite.
 
 Remote downloads use the machine's SSH target. Local downloads use `cp`. Copies run detached and the panel polls for completion. A mod reload during a download can leave a staging folder under `~/Downloads/.herdr-download-*` without publishing the result. Check for an active copy before removing that staging folder.
+
+## Test locally
+
+With Node 22.15 or later, run this from the repository root. The test uses temporary folders only and does not connect to Herdr.app or touch `~/Downloads`.
+
+```sh
+node desktop/files-md/test-files-md.mjs
+```
+
+It checks that drafts grown past the 400,000-unit limit survive navigation and save in full, that a pending save is never replaced by a truncated view, that browsing another folder releases the previous watch, and that a download never lands inside a folder or symlinked folder that shares its name.
 
 ## Remove
 

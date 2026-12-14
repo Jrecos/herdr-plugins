@@ -1,7 +1,7 @@
 id = "pane-tool"
 name = "Pane Tool"
 version = "0.1.0"
-min_herdr_version = "0.7.0"
+min_herdr_version = "0.7.4"
 description = "Publish $tool per pane from its detected agent or foreground process without a hardcoded tool roster"
 platforms = ["macos", "linux"]
 
