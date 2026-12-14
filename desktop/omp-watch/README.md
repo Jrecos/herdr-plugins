@@ -127,7 +127,7 @@ The selected machine needs `/usr/bin/python3`. Use regular files in trusted fold
 | File | Preview |
 | --- | --- |
 | PNG or JPEG | Raster image up to 2 MiB. |
-| PDF | One page at a time. Install `pdftoppm` from Poppler on the selected machine. The document and rendered page must each fit in 2 MiB. |
+| PDF | One page at a time. Install `pdftoppm` from Poppler on the selected machine. Watch scales the longer edge to 800 pixels so photo previews fit the 2 MiB limit. |
 | Markdown or HTML | Inert text or source up to 128 KiB. For a rendered web page, use Browser with a trusted development server. |
 | SVG | Basic shapes and an element list, up to 128 KiB and 500 elements. The thumbnail skips CSS, transforms, and references. |
 
@@ -147,11 +147,13 @@ Herdr mods cannot embed a web view. The screenshot does not mirror an agent's br
 3. Remove private information. Choose **Review current text**. The limit is 1,200 characters. Each edit cancels the review.
 4. Choose **Copy reviewed text & peek selected OMP**. Check the destination and paste manually. Watch never presses Enter. Other apps can read the clipboard.
 
+If Watch temporarily loses the feed for the same live terminal, the draft stays in the open Voice tab. Review it again after the feed recovers. A different session, machine, working folder, or feed clears the draft.
+
 **Speak reviewed text locally** uses `/usr/bin/python3` and `/usr/bin/say` on your Mac. The clip stops after 12 seconds. Use **Stop local playback** to end it sooner. Voice uses a private temporary folder for playback. A crash can leave a copy of the text in `omp-watch-voice-*` in the system temporary directory.
 
 ### Image storage
 
-Watch transfers up to 2 MiB per raster preview. Decoding uses `python3` on the desktop with `sips` on macOS or Pillow on Linux. Watch rejects images over 8,192 pixels on either side or 16 million pixels in total. It stages files in private `watch-preview.*` directories under the Herdr app folder. Cleanup is best effort. A crash or interrupted transfer can leave files there.
+Watch transfers up to 2 MiB per raster preview. Decoding uses `python3` on the desktop with `sips` on macOS or Pillow on Linux. Watch accepts up to 8,192 pixels on either side and 16,777,216 pixels in total. A 4,096 × 4,096 image fits both limits. Watch discards any bytes after the JPEG end marker before transfer. It stages files in private `watch-preview.*` directories under the Herdr app folder. Cleanup is best effort. A crash or interrupted transfer can leave files there.
 
 ## Review parallel work
 

@@ -39,22 +39,35 @@ def image(data):
             chunk = data[at+4:at+8+n]
             if zlib.crc32(chunk) & 0xffffffff != struct.unpack('>I', data[at+8+n:at+12+n])[0]: fail('Invalid PNG.')
             at += n + 12
-    elif data.startswith(b'\xff\xd8') and data.endswith(b'\xff\xd9'):
-        at = 2; w = h = 0; kind = 'jpg'
+    elif data.startswith(b'\xff\xd8'):
+        at = 2; w = h = 0; kind = 'jpg'; scan = False; saw_scan = False
         while at < len(data):
+            if scan:
+                at = data.find(b'\xff', at)
+                if at < 0: fail('Invalid JPEG.')
             if data[at] != 255: fail('Invalid JPEG.')
             while at < len(data) and data[at] == 255: at += 1
             if at >= len(data): fail('Invalid JPEG.')
             marker = data[at]; at += 1
-            if marker == 218: break
-            if marker in (216, 217) or 208 <= marker <= 215: continue
+            if scan and (marker == 0 or 208 <= marker <= 215): continue
+            scan = False
+            if marker == 217:
+                if not saw_scan: fail('Invalid JPEG.')
+                data = data[:at]
+                break
+            if marker in (0, 216) or 208 <= marker <= 215: fail('Invalid JPEG.')
+            if marker == 1: continue
             if at + 2 > len(data): fail('Invalid JPEG.')
             n = int.from_bytes(data[at:at+2], 'big')
             if n < 2 or at + n > len(data): fail('Invalid JPEG.')
             if marker in (192, 193, 194):
                 if n < 8: fail('Invalid JPEG.')
                 h, w = struct.unpack('>HH', data[at+3:at+7])
+            if marker == 218:
+                if n < 6 or not data[at+2] or n != 6 + 2 * data[at+2]: fail('Invalid JPEG.')
+                scan = saw_scan = True
             at += n
+        else: fail('Invalid JPEG.')
     else: fail('Invalid image format.')
     if not (0 < w <= 8192 and 0 < h <= 8192 and w * h <= 16777216): fail('Image dimensions exceed the safe limit.')
     if len(data) > LIMIT: fail('Image exceeds 2 MiB.')
@@ -63,14 +76,18 @@ class InertHTML(HTMLParser):
     def __init__(self):
         super().__init__(convert_charrefs=True); self.out = []; self.hidden = []
     def handle_starttag(self, tag, attrs):
-        if tag in ('script', 'style', 'iframe', 'object', 'template', 'svg', 'head'):
+        if self.hidden == ['head'] and tag not in ('base', 'basefont', 'bgsound', 'link', 'meta', 'title', 'noscript', 'noframes', 'script', 'style', 'template', 'head', 'html'):
+            self.hidden.clear()
+        if tag in ('script', 'style', 'iframe', 'object', 'template', 'svg', 'head', 'title', 'noscript', 'noframes'):
             self.hidden.append(tag)
         if not self.hidden and tag in ('p', 'br', 'div', 'li', 'h1', 'h2', 'h3', 'tr', 'section'): self.out.append('\n')
     def handle_endtag(self, tag):
+        if tag == 'head' and self.hidden != ['head']: return
         if tag in self.hidden:
             self.hidden = self.hidden[:len(self.hidden)-1-self.hidden[::-1].index(tag)]
         if not self.hidden and tag in ('p', 'div', 'li', 'h1', 'h2', 'h3', 'tr', 'section'): self.out.append('\n')
     def handle_data(self, value):
+        if self.hidden == ['head'] and value.strip(): self.hidden.clear()
         if not self.hidden: self.out.append(value)
 def diagram_preview(root, nodes):
     import math
@@ -88,13 +105,12 @@ def diagram_preview(root, nodes):
     budget = [4000000]
     def paint(x, y, color):
         if 0 <= x < width and 0 <= y < height:
-            budget[0] -= 1
-            if budget[0] < 0: fail('SVG geometry exceeds the safe limit.')
             at = (y*width+x)*3; pixels[at:at+3] = color
     def line(a, b, color):
         x, y = a; tx, ty = b
         dx, dy = abs(tx-x), -abs(ty-y); sx = 1 if x < tx else -1; sy = 1 if y < ty else -1; error = dx+dy
-        if max(dx, -dy) > 4000: return
+        budget[0] -= max(dx, -dy) + 1
+        if budget[0] < 0: fail('SVG geometry exceeds the safe limit.')
         while True:
             paint(x, y, color)
             if (x, y) == (tx, ty): break
@@ -169,10 +185,17 @@ def main():
         with tempfile.TemporaryDirectory(prefix='omp-artifact-') as folder:
             document = os.path.join(folder, 'input.pdf'); output = os.path.join(folder, 'page')
             with open(document, 'wb') as dest: dest.write(data)
-            run = subprocess.run([converter, '-f', page, '-l', page, '-singlefile', '-scale-to', '1400', '-png', document, output], cwd=folder,
-                env={'PATH': '/usr/bin:/bin', 'HOME': folder, 'TMPDIR': folder}, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL, timeout=12, preexec_fn=limits)
-            if run.returncode != 0: fail('Cannot render this PDF page.')
-            with open(output + '.png', 'rb') as rendered: result = image(rendered.read(LIMIT + 1))
+            # 800px RGB stays below 2 MiB even when PNG cannot compress a photo page.
+            try:
+                run = subprocess.run([converter, '-f', page, '-l', page, '-singlefile', '-scale-to', '800', '-png', document, output], cwd=folder,
+                    env={'PATH': '/usr/bin:/bin', 'HOME': folder, 'TMPDIR': folder}, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL, timeout=12, preexec_fn=limits)
+            except subprocess.TimeoutExpired:
+                fail('PDF rendering exceeded 12 seconds. Try a simpler PDF or a different page.')
+            if run.returncode != 0: fail('Cannot render PDF page ' + page + '. Check that the page exists and the PDF is not damaged or password-protected.')
+            try:
+                with open(output + '.png', 'rb') as rendered: result = image(rendered.read(LIMIT + 1))
+            except FileNotFoundError:
+                fail('PDF renderer produced no image. Check that the selected page exists.')
         result['page'] = int(page)
     elif extension in ('md', 'markdown', 'html', 'htm', 'svg'):
         if len(data) > 131072 or b'\x00' in data: fail('Text artifact is invalid or exceeds 128 KiB.')

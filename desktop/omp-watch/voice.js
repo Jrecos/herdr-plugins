@@ -6,7 +6,8 @@ import { source, decode } from './snapshot.js';
 const identity = s => s ? JSON.stringify([s.machine ?? null, s.address, s.cwd, s.feed, s.snapshot?.session]) : null;
 const fresh = s => s?.omp && typeof s.snapshot?.session === 'string' && !!s.snapshot.session
   && Number.isFinite(s.snapshot.updated) && Math.abs(Date.now() - s.snapshot.updated) <= 90000;
-const safeText = text => typeof text === 'string' && !!text.trim() && text.length <= 1200
+const draftLimit = 1200;
+const safeText = text => typeof text === 'string' && !!text.trim() && text.length <= draftLimit
   && !/[\u0000-\u0008\u000b-\u001f\u007f-\u009f\u202a-\u202e\u2066-\u2069]/.test(text);
 
 // Speech text goes through a private file and stdin, never argv, a shell, or the clipboard.
@@ -154,13 +155,20 @@ export function voice(ui) {
         const view = herdr.terminalRows(state.current.selected.address, Math.max(0, info.total - 24), Math.min(24, info.total));
         if (!live() || !view || !Array.isArray(view.rows)) { state.notice = 'Terminal view became unavailable. Draft unchanged.'; return; }
         let text = '';
-        for (const row of view.rows.slice(0, 24)) {
+        rows: for (const row of view.rows.slice(0, 24)) {
+          let spaces = 0;
           for (const cell of row.cells ?? []) {
-            if (typeof cell.text === 'string') text += cell.text.slice(0, Math.max(0, 1200 - text.length));
-            if (text.length >= 1200) break;
+            if (typeof cell.text !== 'string') continue;
+            if (!cell.text || cell.text === ' ') { spaces++; continue; }
+            if (spaces) text += ' '.repeat(Math.min(spaces, draftLimit - text.length));
+            spaces = 0;
+            if (text.length + cell.text.length > draftLimit) break rows;
+            text += cell.text;
+            if (text.length === draftLimit) break rows;
           }
-          if (!row.wrapped && text.length < 1200) text += '\n';
-          if (text.length >= 1200) break;
+          if (row.wrapped) text += ' '.repeat(Math.min(spaces, draftLimit - text.length));
+          else text += '\n';
+          if (text.length === draftLimit) break;
         }
         if (!safeText(text)) { state.notice = 'Output is empty or contains hidden controls. Copy only the response you want manually.'; return; }
         state.input.set_value(text); state.reviewed = null;

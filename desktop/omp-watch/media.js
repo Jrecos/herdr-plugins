@@ -4,6 +4,8 @@ import { appHome, exec, writeTextFile } from 'herdr';
 // GPUI accepts paths under appHome, not bytes or paths on the selected VM.
 const decode = String.raw`
 import base64, os, sys, subprocess
+MAX_DIMENSION = 8192
+MAX_PIXELS = 16777216
 os.umask(0o077)
 parts = []
 for i in range(int(sys.argv[2])):
@@ -20,13 +22,13 @@ if sys.platform == 'darwin':
     sips = ['/usr/bin/sips']
     info = subprocess.check_output(sips + ['-g','pixelWidth','-g','pixelHeight','source'], text=True)
     w,h = [int(line.split()[-1]) for line in info.splitlines() if line.strip().startswith(('pixelWidth:', 'pixelHeight:'))]
-    if not (0 < w <= 8192 and 0 < h <= 8192 and w*h <= 16000000): sys.exit(1)
+    if not (0 < w <= MAX_DIMENSION and 0 < h <= MAX_DIMENSION and w*h <= MAX_PIXELS): sys.exit(1)
     subprocess.run(sips + ['-s','format','png','source','--out','preview.png'], stdout=subprocess.DEVNULL, check=True)
 else:
     from PIL import Image
     with Image.open('source', formats=['PNG','JPEG']) as im:
         w,h = im.size
-        if max(w,h)>8192 or w*h>16000000: sys.exit(1)
+        if not (0 < w <= MAX_DIMENSION and 0 < h <= MAX_DIMENSION and w*h <= MAX_PIXELS): sys.exit(1)
         im.convert('RGBA').save('preview.png')
 os.unlink('source')
 print(w,h)`;
