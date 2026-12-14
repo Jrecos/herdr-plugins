@@ -66,13 +66,13 @@ herdr-app do mod.open --name omp-watch
 If your Herdr CLI is not on `PATH`, use your installation's Herdr executable instead. The optional `agents-plus` mod can provide a sidebar entry point. Install it separately only if you want that integration.
 
 - **Progress** shows session status, the latest activity, worker counts, and reported todo progress.
-- **Inbox** groups blocked workers by their owning terminal. Open the terminal to answer there.
+- **Inbox** groups blocked workers by terminal, longest wait first. A plan review and an outstanding approval can appear together. If OMP restores a review without its original timestamp, the panel uses Herdr's status time when available. Open the terminal to answer there.
 - **Inspector** shows worker ancestry, current tools, intent, usage, and recent activity. Internal workers share their owning OMP terminal.
 - **Timeline** filters retained events by worker. Bars show the latest turn, not CPU time.
 - **Usage** sorts estimated own-worker costs or peak context use. Amounts are estimates, not billing records.
 - **Plans** lists reported pending plan reviews and explains terminal annotation controls. **Open review terminal** opens the actual session. Review and confirm actions there.
 
-Use the session selector to switch feeds. A local terminal such as `t1` and a remote terminal such as `relay/t1` are separate sources. **Close** dismisses the dialog.
+Use the session selector to switch feeds. A local terminal such as `t1` and a remote terminal such as `relay/t1` are separate sources. If the chosen terminal closes, the selection falls back to a live feed. **Close** dismisses the dialog.
 
 ### Rehearse a handoff
 
@@ -84,11 +84,13 @@ For a pending plan, use **Plans → Open review terminal**. In OMP's [plan revie
 
 ## Feed boundaries and privacy
 
-The extension writes snapshots to `~/.cache/herdr-omp/` on the machine that runs OMP. It publishes the path in the terminal's `omp.watch` label through `hc label`. Writes use a temporary file and rename. New files use mode `0600`, and newly created cache directories use mode `0700`.
+The extension writes snapshots to `~/.cache/herdr-omp/` on the machine that runs OMP. Each OMP process uses one snapshot file for its lifetime. Switching sessions replaces the file's content with the new session's state and publishes the same path again, so a slow `hc` cannot leave the label pointing at an obsolete file. It publishes the path in the terminal's `omp.watch` label through `hc label`. Writes use a temporary file and rename. New files use mode `0600`, and newly created cache directories use mode `0700`.
 
 The reader accepts local paths only under the desktop user's home. Remote paths must be under `/home/<user>/.cache/herdr-omp/` or `/Users/<user>/.cache/herdr-omp/`. A remote username starts with an ASCII letter, digit, or underscore, followed by those characters, dots, or hyphens. Other home layouts, nested paths, mismatched terminal IDs, and malformed UUID filenames are rejected. Path checks do not resolve symlinks. Use trusted hosts and user-owned cache directories.
 
-Snapshots retain at most 128 worker summaries and 300 events. Completed child summaries can be evicted. At capacity, a new worker is omitted if no completed child can be removed. The `truncated` flag marks omitted history. The extension refreshes idle snapshots every 30 seconds and batches event writes for 300 milliseconds. The dialog polls every two seconds while visible and discards feeds with more than 90 seconds of clock skew or age. Keep host clocks synchronized.
+Snapshots retain at most 128 worker summaries and 300 events. Completed child summaries can be evicted. At capacity, a new worker is omitted if no completed child can be removed. The `truncated` flag marks omitted history. The extension refreshes idle snapshots every 30 seconds and batches event writes for 300 milliseconds. A new turn clears the calls left over from an interrupted one.
+
+The visible dialog polls every two seconds. It checks idle or completed terminals every six seconds if the last snapshot shows no active workers or pending review. A change in Herdr status or snapshot path triggers a read on the next tick. Feeds with more than 90 seconds of clock skew or age are discarded. Keep host clocks synchronized.
 
 Intent, todo text, event labels, model names, session identifiers, and plan titles can contain project details. Text summaries are limited to 120 characters. The extension does not copy the plan body. Do not publish cache files. Normal shutdown removes the current snapshot but leaves the terminal label. A crash can leave the file too.
 
@@ -98,6 +100,7 @@ Run the isolated behavior tests from the repository root.
 
 ```sh
 bun desktop/omp-watch/test-watch.mjs
+bun desktop/omp-watch/test-refresh.mjs
 ```
 
 With Herdr.app installed, check the installed mod.
@@ -108,7 +111,7 @@ herdr-app check "$HOME/.config/herdr-app/mods/omp-watch"
 
 For **No OMP feed**, inspect the target terminal's labels with `hc get t1 --json`. Replace `t1` with its actual address. Check `HC_TERMINAL_ID`, extension loading, and `hc` availability in the OMP process environment. A present but non-executable `~/.local/bin/hc` reports an error rather than falling back to `PATH`.
 
-For **Snapshot missing** or **Cannot read OMP snapshot**, first check whether OMP exited back to a shell. The old label can still point to a deleted file. A new OMP process with the extension replaces it. If OMP is running, check file permissions and the remote host connection. For **Stale OMP feed**, check the OMP process and both clocks. Terminals without compatible snapshots retain basic Herdr status but lack worker details.
+For **Snapshot missing** or **Cannot read OMP snapshot**, first check whether OMP exited back to a shell. The old label can still point to a deleted file. A new OMP process with the extension replaces it. A worker first seen through a tool call can appear before usage is available. If OMP is running, check file permissions and the remote host connection. For **Stale OMP feed**, check the OMP process and both clocks. Terminals without compatible snapshots retain basic Herdr status but lack worker details.
 
 ## Remove
 

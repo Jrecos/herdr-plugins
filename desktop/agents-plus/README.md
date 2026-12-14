@@ -37,6 +37,7 @@ In `~/.config/herdr-app/layouts/lab.json`, find the **block** with `"id": "agent
 
 - **Priority** puts blocked rows ahead of done, running and idle rows. Use the sort icon to switch to **Grouped by space**.
 - Click a group heading to fold it. Hover a session to reveal the pin and close controls. A pinned row stays above the sorted groups.
+- The narrow rail, folded sessions, and folded group headings keep the most urgent status of their live descendants. This includes **Pinned** in either sort mode.
 - Click a session to focus it. **$ watch** opens the worker panel instead. In-process OMP workers don't have their own terminal panes.
 
 > [!WARNING]

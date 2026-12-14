@@ -18,21 +18,24 @@ export function inbox(ui) {
     const workers = session.snapshot?.workers ?? [];
     const blocked = workers.filter(worker => worker.status === 'blocked');
     const details = worker => {
+      const reason = worker.intent || worker.tool || 'Blocked reason unavailable';
+      if (worker.since !== undefined) return { reason, since: worker.since };
+      // Snapshots written before `since` existed: fall back to the latest blocked event.
       let latest = null;
       for (const event of session.snapshot.events) {
         if (event.worker === worker.id && event.kind === 'blocked' && (!latest || event.at > latest.at)) latest = event;
       }
-      return {
-        reason: latest?.label || worker.intent || worker.tool || 'Blocked reason unavailable',
-        since: latest?.at ?? null,
-      };
+      return { reason: latest?.label || reason, since: latest?.at ?? null };
     };
     const rootWorker = blocked.find(worker => worker.parent === null);
     if (session.status === 'blocked') {
+      const review = session.snapshot?.review;
       const detail = rootWorker ? details(rootWorker) : null;
-      add(session, `${session.address} · ${session.title || 'Terminal'}`,
-        session.snapshot?.review?.title || detail?.reason || 'Open the terminal to see the request',
-        session.since ?? detail?.since ?? null);
+      const label = `${session.address} · ${session.title || 'Terminal'}`;
+      if (review) add(session, label, review.title, review.since ?? session.since ?? null);
+      if (!review || rootWorker?.since != null) {
+        add(session, label, detail?.reason || 'Open the terminal to see the request', detail?.since ?? session.since ?? null);
+      }
     }
     for (const worker of blocked) {
       if (worker === rootWorker && session.status === 'blocked') continue;

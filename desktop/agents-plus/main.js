@@ -54,6 +54,49 @@ const kidStatus = (k, listed) => {
   const s = listed.get(k.address) ?? k.status;
   return s === "error" ? "blocked" : s === "done" ? "idle" : s;
 };
+// One live forest per snapshot. Break malformed parent cycles before aggregating.
+function terminalIndex(all, listed) {
+  const index = new Map();
+  for (const t of all) {
+    if (t.state !== "live") continue;
+    index.set(t.address, { t, parent: t.parent, kids: [], count: 0, urgency: RANK[kidStatus(t, listed)] ?? 0 });
+  }
+  for (const node of index.values()) {
+    if (node.parent && !index.has(node.parent)) index.set(node.parent, { kids: [], count: 0, urgency: 0 });
+  }
+  const state = new Map();
+  for (const start of index.values()) {
+    if (state.has(start)) continue;
+    const path = [];
+    let node = start;
+    while (node && !state.has(node)) {
+      state.set(node, 1);
+      path.push(node);
+      const parent = index.get(node.parent);
+      if (state.get(parent) === 1) node.parent = null;
+      node = index.get(node.parent);
+    }
+    for (const entry of path) state.set(entry, 2);
+  }
+  const order = [];
+  for (const node of index.values()) {
+    const parent = index.get(node.parent);
+    if (parent) parent.kids.push(node);
+    else order.push(node);
+  }
+  for (let i = 0; i < order.length; i++) {
+    for (const child of order[i].kids) order.push(child);
+  }
+  for (let i = order.length - 1; i >= 0; i--) {
+    const node = order[i];
+    const parent = index.get(node.parent);
+    if (parent) {
+      parent.urgency = Math.max(parent.urgency, node.urgency);
+      parent.count += listed.has(node.t.address) ? 1 : node.count + 1;
+    }
+  }
+  return index;
+}
 const SORTS = [
   { id: "priority", label: "Priority", icon: "clock" },
   { id: "grouped", label: "Grouped by space", icon: "layers" },
@@ -188,16 +231,22 @@ export default class Agents extends View {
     run("terminal.peek", { terminal: addr });
   }
 
-  // Live sub-agents of `addr`, depth first, each with the tree lines in front of it.
-  tree(all, addr, lead = []) {
-    const kids = all.filter((k) => k.parent === addr && k.state === "live");
-    return kids.flatMap((k, i) => {
-      const last = i === kids.length - 1;
-      return [
-        { t: k, lines: [...lead, last ? "└" : "├"] },
-        ...this.tree(all, k.address, [...lead, last ? "" : "│"]),
-      ];
-    });
+  // Keep listed children as links; their descendants appear under their own pane rows.
+  tree(index, addr) {
+    const rows = [];
+    const stack = [{ kids: index.get(addr)?.kids ?? [], next: 0, lead: [] }];
+    while (stack.length) {
+      const frame = stack.at(-1);
+      if (frame.next === frame.kids.length) {
+        stack.pop();
+        continue;
+      }
+      const node = frame.kids[frame.next++];
+      const last = frame.next === frame.kids.length;
+      rows.push({ t: node.t, lines: [...frame.lead, last ? "└" : "├"] });
+      if (node.kids.length && !this.listed.has(node.t.address)) stack.push({ kids: node.kids, next: 0, lead: [...frame.lead, last ? "" : "│"] });
+    }
+    return rows;
   }
 
   subRow(t, s, shown, compact) {
@@ -251,8 +300,14 @@ export default class Agents extends View {
     this.track(list, now);
     this.hold(list);
     const byPriority = sort.id === "priority";
-    const urgency = new Map(list.map((a) => [a.address, Math.max(this.rank(a), ...this.tree(all, a.address).map((s) => RANK[kidStatus(s.t, this.listed)] ?? 0))]));
+    const index = terminalIndex(all, this.listed);
+    const urgency = new Map(list.map((a) => {
+      let rank = this.rank(a);
+      for (const child of index.get(a.address)?.kids ?? []) rank = Math.max(rank, child.urgency);
+      return [a.address, rank];
+    }));
     const rankOf = (a) => urgency.get(a.address);
+    const statusOf = (a) => SECTION_STATUS[rankOf(a)] ?? "idle";
     if (byPriority) list = [...list].sort((x, y) => rankOf(y) - rankOf(x) || this.since(y) - this.since(x) || y.seq - x.seq);
     const pinned = list.filter((a) => a.pinned);
     const rest = list.filter((a) => !a.pinned);
@@ -260,16 +315,14 @@ export default class Agents extends View {
     setAgentOrder(list.map((a) => a.address));
 
     const withKids = (a, i) => {
-      const subs = collapsed ? [] : this.tree(all, a.address);
-      const r = row(a, i, subs);
-      if (this.folded.has(a.address)) return [r];
-      return [r, ...subs.map((s) => this.subRow(t, s, shown, byPriority))];
+      const r = row(a, i, index.get(a.address)?.count ?? 0);
+      if (collapsed || this.folded.has(a.address)) return [r];
+      return [r, ...this.tree(index, a.address).map((s) => this.subRow(t, s, shown, byPriority))];
     };
 
     // The fold chevron; folded, the count too, colored by the most urgent one.
-    const fold = (a, subs) => {
-      const sts = subs.map((s) => kidStatus(s.t, this.listed));
-      const top = sts.reduce((m, s) => ((RANK[s] ?? 0) > (RANK[m] ?? 0) ? s : m), null);
+    const fold = (a, count) => {
+      const top = statusOf(a);
       const open = !this.folded.has(a.address);
       return div()
         .id(`fold-${a.address}`)
@@ -289,7 +342,7 @@ export default class Agents extends View {
           cx.notify();
         })
         .child(svg(`mods/workspace-chrome/chevron-${open ? "down" : "right"}.svg`).size(11).flex_none())
-        .when(!open, (el) => el.child(String(subs.length)));
+        .when(!open, (el) => el.child(String(count)));
     };
 
     // A row reads "space \u00b7 detail": the detail is a tab someone named or the
@@ -309,7 +362,7 @@ export default class Agents extends View {
       if (detail.get(a.address) == null && seen[`${a.space_name}\u0000`] > 1) detail.set(a.address, label(a));
     }
 
-    const row = (a, i, subs = []) => {
+    const row = (a, i, count = 0) => {
       const more = detail.get(a.address);
       // An agent on another machine (`vps/t7`) says which.
       const machine = a.address.includes("/") ? a.address.split("/")[0] : null;
@@ -324,7 +377,7 @@ export default class Agents extends View {
           .hover((s) => s.bg(t.hover))
           .on_click(() => run("pane.focus", { pane: a.pane }))
           .child(div().flex_1().min_w(0).whitespace_nowrap().text_right().text_color(t.muted).child(String(i + 1)))
-          .child(h_flex().w(14).flex_none().items_center().justify_center().child(this.status(t, a, true)));
+          .child(h_flex().w(14).flex_none().items_center().justify_center().child(this.status(t, { status: statusOf(a) }, true)));
       }
       const when = this.since(a);
       const idle = a.status === "idle" && !a.focused;
@@ -404,13 +457,13 @@ export default class Agents extends View {
             .text_color(a.status === "blocked" ? t.blocked : idle ? t.muted : t.foreground).when(a.status !== "idle", (el) => el.font_semibold()).child(name))
           .when(twoLine, el => el.child(div().min_w(0).truncate().font_family(MONO).text_size(11).text_color(t.dim).child(`└─ ${more}`))))
         .when(Boolean(machine), el => el.child(div().font_family(MONO).text_size(10.5).text_color("#4de8ff99").child(`@${machine}`)))
-        .when(subs.length > 0, el => el.child(fold(a, subs)))
+        .when(count > 0, el => el.child(fold(a, count)))
         .when(this.hovered === a.address, el => el.child(pin).child(close))
         .when(this.hovered !== a.address && Boolean(when), el => el.child(div().flex_none().font_family(MONO).text_size(10.5).text_color(t.dim).child(duration(now - when))))
         // A fixed slot keeps the ✕ still when "[kill?]" replaces the shorter tag.
         .child(h_flex().w(48).flex_none().justify_end().child(this.armed === a.address
           ? div().flex_none().font_family(MONO).text_size(11).font_semibold().text_color(t.blocked).child("[kill?]")
-          : this.status(t, a, byPriority && !isPinned)));
+          : this.status(t, this.folded.has(a.address) ? { status: statusOf(a) } : a, byPriority && !isPinned)));
     };
 
     // Groups in list order: spaces (grouped) or priority sections. Agents of a
@@ -426,7 +479,7 @@ export default class Agents extends View {
     // A group's header; it folds the group. Folded, it says how many and the most urgent state.
     const header = (g) => {
       const open = !this.folded.has(g.id);
-      const top = g.members.reduce((m, a) => ((RANK[a.status] ?? 0) > (RANK[m] ?? 0) ? a.status : m), null);
+      const top = SECTION_STATUS[g.members.reduce((rank, a) => Math.max(rank, rankOf(a)), 0)];
       return h_flex()
         .id(g.id)
         .px(8)
@@ -447,7 +500,7 @@ export default class Agents extends View {
         .when(byPriority || !open, (el) => el.child(div().font_family(MONO).text_size(10.5).text_color(t.dim).child(`[${g.members.length}]`)))
         .child(div().flex_1().h(1).bg(t.border))
         .when(!open, (el) => el
-          .when(!byPriority && top && top !== "idle", (el) => el.child(this.status(t, { status: top }, true)))
+          .when(Boolean(top), (el) => el.child(this.status(t, { status: top }, true)))
           .child(svg("mods/workspace-chrome/chevron-right.svg").size(11).flex_none().text_color(t.dim)));
     };
     const rows = collapsed
