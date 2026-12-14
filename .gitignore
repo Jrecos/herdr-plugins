@@ -1,0 +1,11 @@
+.DS_Store
+__pycache__/
+*.pyc
+node_modules/
+.env*
+.cache/
+.omp/
+*.jsonl
+*.log
+desktop/*/gpui-kit.d.ts
+desktop/*/jsconfig.json

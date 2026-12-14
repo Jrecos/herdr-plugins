@@ -1,0 +1,56 @@
+#!/usr/bin/env bash
+# Herdr.app copies a file dropped on another machine's terminal with
+# `<core> put --json <machine>/<terminal> <file>`, and herdr-core refuses more than 8 MiB per put
+# (the file travels inline in one message). Past that, this puts the first chunk, then appends
+# the rest with `hc exec --stdin`, each chunk under the remote core's 8 MiB stdin cap, so the
+# remote machine needs no change. Every other call runs the real core untouched.
+set -euo pipefail
+
+core="${HERDR_CORE_REAL:-$HOME/.local/bin/herdr-core}"
+limit=$((8 << 20))
+mib=$((1 << 20))
+chunk_mib=6
+chunk=$((chunk_mib * mib))
+
+[[ $# -eq 4 && $1 == put && $2 == --json && $3 == */* && -f $4 ]] || exec "$core" "$@"
+size=$(stat -f %z "$4")
+((size > limit)) || exec "$core" "$@"
+
+addr=$3 machine=${3%%/*} name=$(basename "$4")
+tmp=$(mktemp -d)
+path= done=
+
+cleanup() {
+  [[ -n $done || -z $path ]] || "$core" exec --on "$machine" -- rm -f "$path" >/dev/null 2>&1 || true
+  rm -rf "$tmp"
+}
+trap cleanup EXIT
+trap 'exit 130' INT
+trap 'exit 143' TERM HUP
+
+fail() {
+  printf '{"error":{"kind":"unavailable","message":"%s"}}\n' "$1" >&2
+  exit 5
+}
+
+# A clone pins the bytes if the source changes mid-copy; free on APFS, skipped across volumes.
+src=$4
+cp -c "$4" "$tmp/src" 2>/dev/null && src=$tmp/src
+
+head -c "$chunk" "$src" >"$tmp/$name"
+first=$("$core" put --json "$addr" "$tmp/$name")
+path=$(plutil -extract path raw -o - - <<<"$first") || fail "no path in the put reply from $machine"
+
+for ((offset = chunk; offset < size; offset += chunk)); do
+  dd if="$src" bs="$mib" skip=$((offset / mib)) count="$chunk_mib" 2>/dev/null |
+    "$core" exec --on "$machine" --timeout 600 --stdin -- sh -c 'cat >> "$1"' sh "$path" >/dev/null ||
+    fail "copy to $machine stopped at byte $offset of $size"
+done
+
+got=$("$core" exec --on "$machine" -- sh -c 'wc -c < "$1"' sh "$path" | tr -d ' ') ||
+  fail "cannot read the copied size on $machine"
+[[ $got =~ ^[0-9]+$ ]] && ((got == size)) || fail "$machine has $got of $size bytes"
+
+plutil -replace bytes -integer "$size" -o - - <<<"$first"
+echo
+done=1

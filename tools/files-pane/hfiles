@@ -1,0 +1,27 @@
+#!/usr/bin/env bash
+# Open the herdr Files pane, optionally at a target.
+#
+#   hfiles                      toggle: open / focus / close (the plugin's own action)
+#   hfiles api/auth.py          open a fresh pane on that file
+#   hfiles api/auth.py:281      ... at a line
+#   hfiles api/auth.py:281-290  ... on a range
+#
+# No model round trip: this is what the /files slash command shells out to. The target is passed
+# as an env value (one argv element), never interpolated into command text. --cwd is deliberately
+# absent: herdr resolves the pane's relative command against it, which breaks the launch outside a
+# built plugin checkout and silently runs THAT checkout's binary inside one.
+set -euo pipefail
+
+herdr="${HERDR_BIN_PATH:-herdr}"
+
+if [ $# -eq 0 ]; then
+  exec "$herdr" plugin action invoke open-file-viewer --plugin herdr-file-viewer
+fi
+
+exec "$herdr" plugin pane open \
+  --plugin herdr-file-viewer \
+  --entrypoint file-viewer \
+  --placement split \
+  --direction right \
+  --focus \
+  --env "HERDR_FILE_VIEWER_OPEN=$1"

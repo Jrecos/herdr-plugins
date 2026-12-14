@@ -1,0 +1,30 @@
+id = "agent-rollup"
+name = "Agent Rollup"
+version = "0.1.0"
+min_herdr_version = "0.7.0"
+description = "Publish an $agents token per workspace: blocked/working/idle counts, so a row answers 'where do I need to go' with any number of panes"
+platforms = ["macos", "linux"]
+
+[[events]]
+on = "pane.agent_status_changed"
+command = ["python3", "scripts/rollup.py"]
+
+[[events]]
+on = "pane.agent_detected"
+command = ["python3", "scripts/rollup.py"]
+
+[[events]]
+on = "pane.exited"
+command = ["python3", "scripts/rollup.py"]
+
+[[events]]
+on = "pane.closed"
+command = ["python3", "scripts/rollup.py"]
+
+[[events]]
+on = "pane.focused"
+command = ["python3", "scripts/rollup.py"]
+
+[[events]]
+on = "workspace.created"
+command = ["python3", "scripts/rollup.py"]

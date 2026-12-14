@@ -1,0 +1,22 @@
+id = "pane-tool"
+name = "Pane Tool"
+version = "0.1.0"
+min_herdr_version = "0.7.0"
+description = "Publish $tool per pane from its detected agent or foreground process without a hardcoded tool roster"
+platforms = ["macos", "linux"]
+
+[[events]]
+on = "pane.focused"
+command = ["python3", "scripts/tool.py"]
+
+[[events]]
+on = "pane.agent_status_changed"
+command = ["python3", "scripts/tool.py"]
+
+[[events]]
+on = "pane.agent_detected"
+command = ["python3", "scripts/tool.py"]
+
+[[events]]
+on = "pane.created"
+command = ["python3", "scripts/tool.py"]

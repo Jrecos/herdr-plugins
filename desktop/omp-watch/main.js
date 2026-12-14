@@ -1,0 +1,115 @@
+import { View, div } from 'gpui-kit';
+import { h_flex, v_flex } from 'gpui-base';
+import { agents, checking, closeOverlay, home, nextCommand, props, readTextFile, run, terminals, window } from 'herdr';
+import { progress } from './progress.js';
+import { inbox } from './inbox.js';
+import { inspector } from './inspector.js';
+import { timeline } from './timeline.js';
+import { usage } from './usage.js';
+import { plan } from './plan.js';
+import { source, decode } from './snapshot.js';
+
+const tabs = { Progress: progress, Inbox: inbox, Inspector: inspector, Timeline: timeline, Usage: usage, Plans: plan };
+const t = {
+  background: '#08090a', popover: '#16181c', border: '#303339', foreground: '#d5d7dc', muted: '#a9afb8',
+  dim: '#9096a1', hover: '#292e36', selected: '#233545', raised: '#191c21', working: '#e2b04a',
+  blocked: '#ef777c', done: '#6fd39a', idle: '#9096a1', accent: '#78d9fa',
+};
+const text = (label, color = t.foreground) => div().min_w(0).truncate().text_size(13).text_color(color).child(label);
+const age = ms => ms < 60000 ? `${Math.floor(ms / 1000)}s` : ms < 3600000 ? `${Math.floor(ms / 60000)}m` : `${Math.floor(ms / 3600000)}h ${Math.floor(ms / 60000) % 60}m`;
+
+export default class Watch extends View {
+  init(_, cx) {
+    this.tab = 'Progress';
+    this.views = {};
+    this.cache = new Map();
+    this.pending = new Set();
+    if (checking()) return;
+    this.load(cx);
+    cx.timer.every(2000, cx => { if (window()?.visible) this.load(cx); });
+    cx.spawn(async cx => {
+      for (;;) {
+        const command = await nextCommand();
+        const tab = Object.keys(tabs).find(name => name.toLowerCase() === command);
+        if (tab) { this.tab = tab; this.picking = false; cx.notify(); }
+      }
+    });
+  }
+
+  load(cx) {
+    const live = new Set();
+    for (const term of terminals()) {
+      if (term.state !== 'live') continue;
+      const file = source(term, home());
+      if (!file) continue;
+      const { path, on } = file;
+      const key = term.address;
+      live.add(key);
+      if (this.pending.has(key)) continue;
+      this.pending.add(key);
+      cx.spawn(async cx => {
+        try {
+          const raw = await readTextFile(path, { on });
+          this.cache.set(key, { path, snapshot: raw && decode(raw, key), reason: 'Snapshot missing' });
+        } catch {
+          this.cache.set(key, { path, reason: 'Cannot read OMP snapshot' });
+        } finally {
+          this.pending.delete(key);
+          cx.notify();
+        }
+      });
+    }
+    for (const key of this.cache.keys()) if (!live.has(key)) this.cache.delete(key);
+    cx.notify();
+  }
+
+  render() {
+    const now = Date.now();
+    const listed = new Map(agents().map(a => [a.address, a]));
+    const sessions = [];
+    for (const term of terminals()) {
+      if (term.state !== 'live') continue;
+      const { address, parent } = term;
+      const a = listed.get(address);
+      const file = source(term, home());
+      if (!a && !file && !term.report && !term.program?.agent) continue;
+      const cached = this.cache.get(address);
+      const data = file && cached?.path === file.path ? cached.snapshot : null;
+      const stale = data && Math.abs(now - data.updated) > 90000;
+      const snapshot = stale ? null : data || null;
+      const title = [a?.space_name, term.name || a?.title || term.title || term.template].filter(Boolean).join(' / ');
+      const status = snapshot?.review || snapshot?.workers.some(w => !w.parent && w.status === 'blocked')
+        ? 'blocked' : a?.status || term.status || 'idle';
+      const reason = !file ? 'No OMP feed' : stale ? 'Stale OMP feed' : cached?.reason ?? 'Reading snapshot';
+      sessions.push({address, title, status, parent, snapshot, reason: snapshot ? null : reason, since: a?.since ?? term.status_ms ?? null});
+    }
+    const rank = s => s.status === 'blocked' || s.snapshot?.review ? 0 : s.snapshot ? 1 : s.status === 'working' ? 2 : 3;
+    sessions.sort((a, b) => rank(a) - rank(b));
+    const selected = this.address ? sessions.find(s => s.address === this.address) : sessions.find(s => s.snapshot) ?? sessions[0];
+    if (selected?.snapshot) this.address = selected.address;
+    const button = (id, label, fn, active = false) => div().id(id).cursor_pointer().flex_none().px(9).py(5).rounded(5)
+      .bg(active ? t.selected : t.popover).text_color(active ? t.accent : t.foreground).hover(el => el.bg(t.hover))
+      .on_click((_, cx) => { fn(); cx.notify(); }).child(label);
+    const select = address => { this.address = address; this.picking = false; if (this.tab !== 'Plans') this.tab = 'Inspector'; };
+    const peek = address => {
+      if (!terminals().some(term => term.address === address && term.state === 'live')) return;
+      closeOverlay(props().overlay);
+      run('terminal.peek', {terminal: address});
+    };
+    const ui = { t, now, sessions, selected, select, peek, button, text, age, state: this.views[this.tab] ??= {} };
+    const rows = this.picking ? sessions.map(s => button(`pick-${s.address}`, `${s.address}  ${s.title.slice(0, 66)}`, () => {
+      this.address = s.address; this.picking = false;
+    }, s === selected)) : tabs[this.tab](ui);
+    return v_flex().size_full().min_h(0).p(16).gap(12).bg(t.background).text_color(t.foreground).text_size(13).font_family('JetBrains Mono')
+      .child(h_flex().items_center().gap(10).flex_none()
+        .child(text('OMP watch', t.accent).font_bold())
+        .child(button('sessions', selected ? `${selected.address} ▾` : 'Sessions', () => { this.picking = !this.picking; }, this.picking))
+        .child(text(selected?.title || (sessions.length ? 'Select a session' : 'No active agent'), t.muted).flex_1())
+        .child(button('close', 'Close', () => closeOverlay(props().overlay))))
+      .child(h_flex().gap(5).flex_none().children(Object.keys(tabs).map(tab => button(`tab-${tab}`, tab, () => {
+        this.tab = tab; this.picking = false;
+      }, this.tab === tab && !this.picking))))
+      .child(v_flex().id(`watch-${this.picking ? 'sessions' : this.tab}`).flex_1().min_h(0).gap(8).pr(8)
+        .overflow_y_scrollbar().mode('always').children(rows.map(row => row.flex_none())));
+  }
+}

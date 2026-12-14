@@ -1,0 +1,29 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="1200" height="316" viewBox="0 0 1200 316" role="img" aria-labelledby="title desc">
+  <title id="title">Herdr Plugins</title>
+  <desc id="desc">A phosphor terminal with a branching trace from a session to two workers and an operator prompt.</desc>
+  <defs>
+    <pattern id="grid" width="24" height="24" patternUnits="userSpaceOnUse"><path d="M0 0h24v24" stroke="#17312c" fill="none"/></pattern>
+    <pattern id="raster" width="2" height="4" patternUnits="userSpaceOnUse"><path d="M0 0h2" stroke="#050b0d" stroke-opacity=".22"/></pattern>
+    <path id="H" d="M0 0h13v30h28V0h13v76H41V43H13v33H0Z"/>
+    <path id="E" d="M0 0h51v13H13v17h32v13H13v20h38v13H0Z"/>
+    <path id="R" fill-rule="evenodd" d="M0 0h43l11 11v25L43 47h-5l19 29H41L23 47H13v29H0ZM13 13v21h24l4-4V17l-4-4Z"/>
+    <path id="D" fill-rule="evenodd" d="M0 0h39l15 15v46L39 76H0ZM13 13v50h20l8-8V21l-8-8Z"/>
+  </defs>
+  <rect width="1200" height="316" rx="16" fill="#081010"/>
+  <rect x="1" y="1" width="1198" height="314" rx="16" fill="url(#grid)" stroke="#29443c"/>
+  <g font-family="Menlo, DejaVu Sans Mono, Consolas, monospace">
+    <g fill="#8ca69e" font-size="15" letter-spacing="2"><text x="48" y="46">~/HERDR  /  COMMUNITY TOOLKIT</text><text x="1152" y="46" text-anchor="end">DESKTOP + TUI</text></g>
+    <g transform="translate(48 96)" fill="#9efbc6"><use href="#H"/><use href="#E" x="67"/><use href="#R" x="131"/><use href="#D" x="199"/><use href="#R" x="266"/></g>
+    <text x="395" y="170" font-size="92" font-weight="bold" fill="#f0fff8" letter-spacing="-4">plugins<tspan fill="#9efbc6">_</tspan></text>
+    <rect x="44" y="84" width="765" height="108" fill="url(#raster)"/>
+    <g transform="translate(866 98)" font-size="17">
+      <path d="M0 40h36q12 0 12-12V15Q48 3 60 3h47M48 40v26q0 12 12 12h47M48 40h59" fill="none" stroke="#5a9781" stroke-width="2"/>
+      <rect x="-4" y="35" width="10" height="10" fill="#defded"/>
+      <g fill="#9efbc6"><circle cx="110" cy="3" r="6"/><circle cx="110" cy="40" r="6"/><text x="132" y="9">changelog</text><text x="132" y="46">compatibility</text></g>
+      <g fill="#ffc16e"><path d="M110 69l9 9-9 9-9-9Z"/><text x="132" y="84">your call</text></g>
+    </g>
+    <path d="M48 226H1152" stroke="#325449"/>
+    <text x="48" y="276" font-size="24" fill="#b6cfc6"><tspan fill="#9efbc6">$ </tspan>Watch the workers. Answer the one that needs you.</text>
+    <text x="1152" y="275" text-anchor="end" fill="#9efbc6" font-size="17">[ 08 PACKAGES ]</text>
+  </g>
+</svg>

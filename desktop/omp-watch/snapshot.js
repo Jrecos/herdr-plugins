@@ -1,0 +1,30 @@
+export function source(term, home) {
+  const path = term.labels?.['omp.watch'];
+  if (typeof path !== 'string') return null;
+  const address = /^(?:([A-Za-z0-9][A-Za-z0-9_.-]*)\/)?(t[0-9a-z]+)$/.exec(term.address);
+  if (!address || address[0] !== term.address) return null;
+  const [, host, id] = address;
+  const on = host || null;
+  const remoteHome = /^\/(?:home|Users)\/[A-Za-z0-9_][A-Za-z0-9_.-]*(?=\/)/.exec(path)?.[0];
+  const base = on ? remoteHome : home;
+  if (!base) return null;
+  const prefix = `${base}/.cache/herdr-omp/${id}-`;
+  const suffix = path.slice(prefix.length);
+  if (!path.startsWith(prefix) || suffix.length !== 41
+    || !/^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}\.json$/.test(suffix)) return null;
+  return {path, on};
+}
+
+export function decode(raw, address) {
+  const s = JSON.parse(raw);
+  const string = v => typeof v === 'string';
+  const time = v => Number.isSafeInteger(v) && v > 0 && v < 8640000000000000;
+  const optional = v => v === null || Number.isFinite(v);
+  if (s?.version !== 1 || s.terminal !== address.split('/').pop() || !string(s.session) || !time(s.updated)
+    || !Array.isArray(s.workers) || s.workers.length > 128 || !Array.isArray(s.events) || s.events.length > 300
+    || !s.workers.every(w => string(w.id) && time(w.started) && (w.ended === null || time(w.ended))
+      && optional(w.cost) && optional(w.tokens) && optional(w.window) && (w.progress === null || Number.isInteger(w.progress?.total)))
+    || !s.events.every(e => time(e.at) && string(e.worker) && string(e.label) && string(e.kind))
+    || (s.review && !string(s.review.title))) throw new Error('Invalid OMP snapshot');
+  return s;
+}

@@ -1,0 +1,15 @@
+Herdr Plugins
+Copyright 2026 Herdr Plugins contributors
+
+This independent collection includes modified source from Herdr.app,
+https://github.com/herdrdev/herdr-app, under the Apache License 2.0.
+
+  desktop/agents-plus   defaults/mods/agents  (sidebar and OMP integration)
+  desktop/files-md      defaults/mods/files   (preview, edits and downloads)
+  desktop/files-menu    defaults/mods/menu    (terminal path actions)
+
+The file, folder and chevron icons in the file mods come from the Herdr.app
+bundle. See LICENSE-Lucide.txt for the Lucide and Feather notices and terms.
+
+Herdr and OMP are separate projects. Their names identify compatible software
+and do not indicate sponsorship or endorsement.
