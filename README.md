@@ -102,6 +102,12 @@ The extension keeps a bounded summary on the machine running OMP. The desktop re
 
 ![Edit a note on a heading in Orbit’s example release plan](assets/review.png)
 
+### Inspect a preview and draft feedback
+
+[**Artifacts, Browser, and Voice**](desktop/omp-watch/README.md#preview-work-and-draft-feedback) work with the session you select. Inspect an output file, capture a development page on the host that runs it, or dictate a draft on your Mac. You decide what to paste into OMP.
+
+![Browser showing a Chrome screenshot of the fictional Orbit release page on the selected desktop](assets/browser.png)
+
 ### Run a group without sharing a checkout
 
 Use [Board, Spawn and Handoff](desktop/omp-watch/README.md#coordinate-work-across-sessions) to track workers, launch a group from a single Git commit and pass a reviewed brief to another session.
@@ -142,6 +148,10 @@ bun desktop/omp-watch/test-quality.mjs
 bun desktop/omp-watch/test-diffs.mjs
 bun desktop/omp-watch/test-conflicts.mjs
 bun desktop/omp-watch/test-review.mjs
+bun desktop/omp-watch/test-media.mjs
+bun desktop/omp-watch/test-artifacts.mjs
+bun desktop/omp-watch/test-browser.mjs
+bun desktop/omp-watch/test-voice.mjs
 node desktop/agents-plus/test-agents.mjs
 node desktop/files-md/test-files-md.mjs
 node desktop/files-menu/test-paths.mjs

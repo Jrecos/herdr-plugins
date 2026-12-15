@@ -49,6 +49,7 @@ export function decode(raw, address) {
   const project = p => id(p?.repo) && id(p.tree) && (p.prefix === '' || path(p.prefix));
   if (!project(s.project)) delete s.project;
   for (const c of s.calls ?? []) {
+    if (c.browser !== true || !['browser', 'eval'].includes(c.tool)) delete c.browser;
     const known = c.project === undefined ? !!s.project : project(c.project);
     if (!known) delete c.project;
     if (!known || !['edit', 'write'].includes(c.tool) || !Array.isArray(c.paths)

@@ -60,6 +60,12 @@ for (const [tool, args, file, intent] of [
   assert.deepEqual(Object.keys(fixture.calls[0]).sort(), ['id', 'worker', 'tool', 'intent', 'file', 'start', 'end', 'state'].sort());
 }
 for (const secret of ['private-client', '/home/', 'NEVER_STORE', 'private-upstream-id']) assert(!JSON.stringify(data).includes(secret), secret);
+const activity = fresh();
+send('tool_execution_start', start('b1', 'eval', { code: 'await browser.open({url:"https://PRIVATE"})' }), 1, 'Main', activity);
+send('tool_execution_start', start('b2', 'eval', { code: 'print("PRIVATE")' }), 2, 'Main', activity);
+assert.equal(activity.calls[0].browser, true);
+assert.equal(activity.calls[1].browser, undefined);
+assert(!JSON.stringify(activity).includes('PRIVATE'));
 const bounded = fresh();
 send('tool_execution_start', start('active'), 1, 'Main', bounded);
 for (let i = 0; i < 105; i++) {

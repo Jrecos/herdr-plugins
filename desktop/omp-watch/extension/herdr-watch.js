@@ -192,6 +192,8 @@ export function record(data, event, ctx, now) {
         intent: brief(event.intent || event.args?.i), file: callFile(event.toolName, event.args),
         start: now, end: null, state: 'running' };
       fileEvidence(data, ctx, call, event.args);
+      if (call.tool === 'browser' || (call.tool === 'eval' && typeof event.args?.code === 'string'
+        && /\bbrowser\s*\./.test(event.args.code))) call.browser = true;
       retainCall(data, call);
       w.tools++;
       running.get(w).set(event.toolCallId, {tool: call.tool, intent: call.intent, since: now, call});
@@ -249,7 +251,7 @@ export function record(data, event, ctx, now) {
   if (data.review && kind === 'main') { w.status = 'blocked'; w.ended = null; }
 }
 
-const WATCH_VERSION = '1.3.0';
+const WATCH_VERSION = '1.4.0';
 
 export function createSampler() {
   let previous;
