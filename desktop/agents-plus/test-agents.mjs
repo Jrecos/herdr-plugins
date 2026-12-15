@@ -15,7 +15,7 @@ const walk = node => node && typeof node === 'object' ? [node, ...node.kids.flat
 const text = node => node && typeof node === 'object' ? node.kids.map(text).join(' ') : String(node ?? '');
 const get = (tree, id) => {const node = walk(tree).find(node => node.key === id); assert(node, `Missing ${id}`); return node;};
 let list = [], all = [], width = 268, sort = 'priority', order;
-const actions = [];
+const actions = [], overlays = [];
 const cx = {notify() {}, stop_propagation() {}, timer: {every() {}}};
 const src = readFileSync(new URL('./main.js', import.meta.url), 'utf8')
   .replace(/^import .*;\n/gm, '').replace('export default class ', 'class ');
@@ -24,6 +24,7 @@ const Agents = vm.runInNewContext(`${src}\nAgents`, {
   agents: () => list, terminals: () => all, panes: () => [], spaces: () => [], focused: () => ({}),
   theme: () => ({}), props: () => ({}), shared: () => sort, setAgentOrder: value => {order = value;},
   run: (command, args) => actions.push({command, args}),
+  openOverlay: spec => overlays.push(spec),
   layout: () => ({id: 'sidebar', size: {px: width}}),
   localStorage: {getItem: () => null, setItem() {}, removeItem() {}},
 });
@@ -39,6 +40,18 @@ all = [
   {address: 'remote/t3', parent: 'remote/t2', state: 'live', status: 'error', name: 'Approval'},
   {address: 'remote/t4', parent: 'remote/t1', state: 'live', status: 'done'},
 ];
+const header = render();
+assert(text(header).includes('[1]'), 'the compact header retains the agent count');
+get(header, 'omp-watch').click({}, cx);
+assert.deepEqual(JSON.parse(JSON.stringify(actions.pop())), {command: 'mod.open', args: {name: 'omp-watch'}});
+get(header, 'omp-usage').click({}, cx);
+const overlay = JSON.parse(JSON.stringify(overlays.pop()));
+const manifest = JSON.parse(readFileSync(new URL('../omp-watch/mod.json', import.meta.url), 'utf8'));
+assert.deepEqual(overlay, {mod: 'omp-watch', ...manifest.overlay, props: {tab: 'Usage'}});
+assert.equal(actions.length, 0, 'Usage opens its own overlay without queuing a command');
+width = 76;
+assert(!walk(render()).some(node => node.key === 'omp-usage'), 'the collapsed rail stays compact');
+width = 268;
 assert(text(get(render(), 'sub-remote/t3')).includes('[!!]'));
 assert(text(get(render(), 'sub-remote/t4')).includes('[--]'), 'completed descendants do not promote their parent to Done');
 assert.deepEqual(walk(render()).filter(node => node.key?.startsWith('sub-')).map(node => node.key),

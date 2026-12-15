@@ -2,13 +2,13 @@
 
 # Agents Plus
 
-Keep a session pinned while you move between spaces. Sort the rest by urgency, or group them by space. **$ watch** opens [OMP Watch](../omp-watch/README.md) for a closer look at individual workers.
+Keep a session pinned while you move between spaces. Sort the rest by urgency, or group them by space. **$ watch** opens [OMP Watch](../omp-watch/README.md) on Progress. Choose **Usage** beside it to check OMP quotas, resets and recorded activity on a machine.
 
 ![Example sidebar with a blocked Orbit release and a completed Ember check](../../assets/agents-plus.png)
 
 ## Install
 
-Use Herdr.app, not the classic terminal client. This mod uses the app's bundled `workspace-chrome` icons and agent status API. Install OMP Watch separately for the **$ watch** shortcut. Without it, the sidebar works but the shortcut has no target.
+Use Herdr.app, not the classic terminal client. This mod uses the app's bundled `workspace-chrome` icons and agent status API. Install the matching OMP Watch mod for both shortcuts.
 
 From the repository root, copy the mod into the standard app home. `mkdir` stops the install if that name already exists.
 
