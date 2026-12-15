@@ -133,9 +133,11 @@ function closeSession(a, paneCounts) {
   else run("pane.close", { pane: a.pane });
 }
 
+const openUsage = () => openOverlay({ mod: "omp-watch", kind: "dialog", width: 0.8, height: 0.84, props: { tab: "Usage" } });
+
 export default class Agents extends View {
   init(_props, cx) {
-    if (props()?.sortMenu) return;
+    if (props()?.sortMenu || props()?.view === "usage-toolbar") return;
     this.folded = new Set();
     this.armed = null;
     // Each agent's last state and when it changed (ms), kept across restarts.
@@ -287,6 +289,16 @@ export default class Agents extends View {
   }
 
   render(cx) {
+    if (props()?.view === "usage-toolbar") {
+      const t = theme();
+      return h_flex().size_full().items_center().justify_center().pr(6)
+        .bg(t.chrome).border_b(1).border_color(t.border)
+        .child(h_flex().id("usage-toolbar-button").h(26).px(8).items_center().rounded(6)
+          .text_size(12).text_color(t.muted).cursor_pointer().hover(s => s.bg(t.hover))
+          .tooltip("Open OMP usage")
+          .on_mouse_down("left", (_, cx) => cx.stop_propagation())
+          .on_click(openUsage).child("Usage"));
+    }
     const t = { ...theme(), ...HACK };
     if (props()?.sortMenu) return this.sortMenu(t);
     const collapsed = narrow();
@@ -534,7 +546,7 @@ export default class Agents extends View {
                 .child("$ watch"))
               .child(div().id("omp-usage").text_color(t.muted).cursor_pointer()
                 .hover(s => s.text_color(t.accent)).tooltip("Open OMP usage")
-                .on_click(() => openOverlay({ mod: "omp-watch", kind: "dialog", width: 0.8, height: 0.84, props: { tab: "Usage" } }))
+                .on_click(openUsage)
                 .child("Usage")))
             .child(
               div()

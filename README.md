@@ -69,6 +69,8 @@ The **Inbox** groups requests by terminal. Here the release worker is asking a q
 
 Open **Usage** beside **$ watch** and pick a machine. See which provider quota is closest to its limit, when it resets and how much OMP activity the machine recorded over the past year. **Details** shows the redacted OMP account report. **Stats** shows overall token counts and estimated costs by model.
 
+Prefer to keep the sidebar collapsed? [Add Usage to the toolbar](desktop/agents-plus/README.md#optional-usage-button-in-the-toolbar).
+
 ![Usage overview with example provider limits and a 53-week activity calendar](assets/usage.png)
 
 </details>

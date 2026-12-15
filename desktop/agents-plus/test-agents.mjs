@@ -14,7 +14,7 @@ function element() {
 const walk = node => node && typeof node === 'object' ? [node, ...node.kids.flatMap(walk)] : [];
 const text = node => node && typeof node === 'object' ? node.kids.map(text).join(' ') : String(node ?? '');
 const get = (tree, id) => {const node = walk(tree).find(node => node.key === id); assert(node, `Missing ${id}`); return node;};
-let list = [], all = [], width = 268, sort = 'priority', order;
+let list = [], all = [], width = 268, sort = 'priority', order, viewProps = {};
 const actions = [], overlays = [];
 const cx = {notify() {}, stop_propagation() {}, timer: {every() {}}};
 const src = readFileSync(new URL('./main.js', import.meta.url), 'utf8')
@@ -22,7 +22,7 @@ const src = readFileSync(new URL('./main.js', import.meta.url), 'utf8')
 const Agents = vm.runInNewContext(`${src}\nAgents`, {
   View: class {}, div: element, image: element, svg: element, v_flex: element, h_flex: element,
   agents: () => list, terminals: () => all, panes: () => [], spaces: () => [], focused: () => ({}),
-  theme: () => ({}), props: () => ({}), shared: () => sort, setAgentOrder: value => {order = value;},
+  theme: () => ({}), props: () => viewProps, shared: () => sort, setAgentOrder: value => {order = value;},
   run: (command, args) => actions.push({command, args}),
   openOverlay: spec => overlays.push(spec),
   layout: () => ({id: 'sidebar', size: {px: width}}),
@@ -49,6 +49,15 @@ const overlay = JSON.parse(JSON.stringify(overlays.pop()));
 const manifest = JSON.parse(readFileSync(new URL('../omp-watch/mod.json', import.meta.url), 'utf8'));
 assert.deepEqual(overlay, {mod: 'omp-watch', ...manifest.overlay, props: {tab: 'Usage'}});
 assert.equal(actions.length, 0, 'Usage opens its own overlay without queuing a command');
+viewProps = {view: 'usage-toolbar'};
+const toolbar = new Agents();
+toolbar.init(viewProps, {});
+const shortcut = toolbar.render(cx);
+assert.equal(text(shortcut), 'Usage', 'the toolbar does not render another agent list');
+get(shortcut, 'usage-toolbar-button').click({}, cx);
+assert.deepEqual(JSON.parse(JSON.stringify(overlays.pop())), overlay, 'both shortcuts open Usage directly');
+assert.equal(actions.length, 0);
+viewProps = {};
 width = 76;
 assert(!walk(render()).some(node => node.key === 'omp-usage'), 'the collapsed rail stays compact');
 width = 268;
