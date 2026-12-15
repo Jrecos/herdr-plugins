@@ -5,7 +5,7 @@ import { progress } from './progress.js';
 import { inbox } from './inbox.js';
 import { inspector } from './inspector.js';
 import { timeline } from './timeline.js';
-import { usage } from './usage.js';
+import { usage, initUsage, setUsageActive, tickUsage } from './usage.js';
 import { plan } from './plan.js';
 import { source, decode } from './snapshot.js';
 import { cards } from './cards.js';
@@ -48,7 +48,7 @@ const age = ms => ms < 60000 ? `${Math.floor(ms / 1000)}s` : ms < 3600000 ? `${M
 export default class Watch extends View {
   init(_, cx) {
     this.tab = props()?.tab === 'Usage' ? 'Usage' : 'Progress';
-    this.views = {};
+    this.views = { Usage: initUsage() };
     this.cache = new Map();
     this.pending = new Set();
     this.installs = new Map();
@@ -78,6 +78,7 @@ export default class Watch extends View {
   }
 
   async close() {
+    setUsageActive(this.views.Usage, false);
     await this.releasePanel();
   }
 
@@ -95,6 +96,7 @@ export default class Watch extends View {
     this.picking = false;
     this.syncPanel();
     if (tab === 'Fleet') this.inspectMachines(cx);
+    this.refreshUsage(cx);
     cx.notify();
   }
 
@@ -136,6 +138,12 @@ export default class Watch extends View {
     });
   }
 
+  refreshUsage(cx) {
+    const state = this.views.Usage;
+    setUsageActive(state, this.tab === 'Usage' && !this.picking);
+    if (state.active) tickUsage({ state, selected: this.selection(Date.now()).selected, now: Date.now() }, cx);
+  }
+
   load(cx) {
     if (this.tab === 'Fleet' || this.installs.size || this.probing.size) this.inspectMachines(cx);
     const live = new Set();
@@ -170,6 +178,7 @@ export default class Watch extends View {
       });
     }
     for (const key of this.cache.keys()) if (!live.has(key)) this.cache.delete(key);
+    this.refreshUsage(cx);
     if (this.tab === 'Diffs' && !this.picking) {
       const { selected, sessions } = this.selection(now);
       tickDiffs({ now, selected, sessions, state: this.views.Diffs }, cx);
@@ -212,6 +221,7 @@ export default class Watch extends View {
   render() {
     const now = Date.now();
     const { selected, sessions } = this.selection(now);
+    setUsageActive(this.views.Usage, this.tab === 'Usage' && !this.picking);
     for (const name of ['Diffs', 'Review']) {
       if (this.views[name]) this.views[name].active = this.tab === name && !this.picking;
     }
@@ -237,7 +247,7 @@ export default class Watch extends View {
       this.panel.state.current = null;
     }
     const ui = { t, now, sessions, selected, select, peek, button, text, age, openTab,
-      machines: this.tab === 'Fleet' ? machines() : [], installs: this.installs, state: ready ? this.panel.state : this.views[this.tab] ??= {} };
+      machines: this.tab === 'Fleet' || this.tab === 'Usage' ? machines() : [], installs: this.installs, state: ready ? this.panel.state : this.views[this.tab] ??= {} };
     if (ready) {
       ui.preview = (bytes, kind) => preview(ui.state, bytes, kind);
       ui.clearPreview = () => clearPreview(ui.state);

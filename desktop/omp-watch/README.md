@@ -69,7 +69,12 @@ If your Herdr CLI is not on `PATH`, use your installation's Herdr executable ins
 - **Inbox** groups blocked workers by terminal, longest wait first. A plan review and an outstanding approval can appear together. If OMP restores a review without its original timestamp, the panel uses Herdr's status time when available. Open the terminal to answer there.
 - **Inspector** shows worker ancestry, current tools, intent, usage, and recent activity. Internal workers share their owning OMP terminal.
 - **Timeline** filters retained events by worker. Bars show the latest turn, not CPU time.
-- **Usage** shows estimated spend, session and worker counts, and peak context across visible OMP sessions. Compare machines, then choose **Highest cost** or **Highest context**. Choose **Show workers** to see token counts and model names. Peak context is the fullest worker window, not a sum. Watch adds each worker's own cost once. Missing data can make the subtotal partial. These are estimates, not billing records.
+- **Usage** opens an overview modeled on OMP `/usage`. Pick a machine to see its provider limits and recorded activity, even without a running agent. **Refresh** checks that machine again. A shared subscription can appear on several machines, so Watch never adds their quotas together.
+  - **Overview** shows the tightest reported quota, provider windows and resets. The 53-week calendar uses the machine’s local dates and OMP’s `stats.db`. Fuller blocks mean more estimated cost, or more requests if no activity is priced. The busiest day uses the same measure. **Stored totals only** means OMP could not sync new activity.
+  - **Details** displays `omp usage --redact --no-extensions`, including account and capacity details OMP reports. Redaction can leave recognizable prefixes. Check before sharing.
+  - **Stats** shows the overall and model sections of `omp stats --summary`, not folder names. API-equivalent costs are estimates, not invoices.
+  - **Sessions** returns to live worker details across the visible sessions. Only this view needs the Watch feed.
+  - Install OMP on the selected machine. Watch prefers `~/.local/bin/omp`, then tries `PATH`. Overview also requires `/usr/bin/python3` with SQLite. OMP can contact providers and update its own stats when a report opens. Watch reads the host command environment, not the running terminal’s profile. Extension-only providers and session-only credits may differ from interactive `/usage`.
 - **Plans** lists reported pending plan reviews and explains terminal annotation controls. **Open review terminal** opens the actual session. Review and confirm actions there.
 
 Use the session selector to switch feeds. A local terminal such as `t1` and a remote terminal such as `relay/t1` are separate sources. If the chosen terminal closes, the selection falls back to a live feed. **Close** dismisses the dialog.
@@ -199,6 +204,9 @@ bun desktop/omp-watch/test-radar.mjs
 bun desktop/omp-watch/test-fleet.mjs
 bun desktop/omp-watch/test-resources.mjs
 bun desktop/omp-watch/test-usage.mjs
+bun desktop/omp-watch/test-usage-report.mjs
+bun desktop/omp-watch/test-usage-activity.mjs
+bun desktop/omp-watch/test-usage-quotas.mjs
 bun desktop/omp-watch/test-board.mjs
 bun desktop/omp-watch/test-spawn.mjs
 bun desktop/omp-watch/test-handoff.mjs

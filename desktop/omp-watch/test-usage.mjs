@@ -2,11 +2,13 @@ import assert from 'node:assert/strict';
 import { mock } from 'bun:test';
 
 function box() {
-  const node = { children: [] };
+  const node = { items: [], styles: new Map() };
   const proxy = new Proxy(node, { get(target, property) {
     if (property in target) return target[property];
     return (...args) => {
-      if (property === 'child') target.children.push(args[0]);
+      if (property === 'child') target.items.push(args[0]);
+      else if (property === 'children') target.items.push(...args[0]);
+      else target.styles.set(property, args);
       return proxy;
     };
   } });
@@ -14,116 +16,152 @@ function box() {
 }
 mock.module('gpui-kit', () => ({ div: box }));
 mock.module('gpui-base', () => ({ h_flex: box, v_flex: box }));
-const { usage } = await import('./usage.js');
-const now = 1700000000000;
-const worker = (id, extra = {}) => ({ id, parent: null, status: 'working', model: 'test-model', cost: 0, tokens: 0, window: 100, ...extra });
-const session = (address, workers = [], extra = {}) => ({ address, machine: null, omp: true,
-  title: 'Example', status: 'working', snapshot: { updated: now, workers }, ...extra });
-function render(extra = {}) {
+const reads = [];
+const point = (day, requests, cost = 0) => ({ day, requests, cost });
+const activity = { today: '2026-12-14', days: [point('2025-12-14', 123, 999), point('2025-12-15', 40, 5),
+  point('2026-11-14', 2, 3), point('2026-11-15', 3, 2), point('2026-12-14', 1, 7)] };
+mock.module('./usage-activity.js', () => ({ readActivity: async () => activity }));
+mock.module('./usage-quotas.js', () => ({ readQuotas: async () => [
+  {provider:'Example', accounts:2, windows:[{label:'5h',fraction:0.8},{label:'7d',fraction:0.4}]}] }));
+const { calendar } = await import('./usage-overview.js');
+const history = calendar(activity);
+assert.equal(history.year, '$17.00 · 46 requests');
+assert.equal(history.month, '$9.00 · 4 requests');
+assert.equal(history.busiest, '2026-12-14 · $7.00 · 1 request');
+assert.equal(history.longest, 2);
+assert.equal(history.rows[0].length, 58);
+assert.equal(history.rows[1].length, 57);
+assert.match(calendar({today:activity.today,days:[point(activity.today,2)]}).busiest,/2 requests/);
+assert.equal(calendar({today:activity.today,days:[]}).busiest, 'No activity yet');
+mock.module('./usage-report.js', () => ({ readUsage: (machine, mode) => new Promise((resolve, reject) => {
+  reads.push({ machine, mode, resolve, reject });
+}) }));
+const { usage, initUsage, setUsageActive, tickUsage } = await import('./usage.js');
+const tasks = [];
+let notified = 0;
+const cx = { spawn: fn => tasks.push(fn(cx)), notify: () => notified++ };
+const t = { foreground: 'foreground', accent: 'accent', muted: 'muted', dim: 'dim',
+  blocked: 'blocked', raised: 'raised', border: 'border', working: 'working' };
+function view(extra = {}) {
   const actions = new Map(), inspected = [];
-  const ui = { now, sessions: [], state: {}, selected: null,
-    t: { raised: 'raised', accent: 'accent', muted: 'muted', dim: 'dim', border: 'border', working: 'working', blocked: 'blocked' },
-    age: ms => `${Math.floor(ms / 1000)}s`,
-    text: (label, color) => Object.assign(box(), { label, color }),
-    button: (id, label, action) => {
+  const ui = { t, state: initUsage(), selected: null, sessions: [], machines: [], now: Date.now(), ...extra,
+    text: (value, color) => box().text_color(color).child(value), age: () => '0s',
+    button: (id, label, action, active) => {
       assert(!actions.has(id), `Duplicate action ${id}`);
-      actions.set(id, action);
-      return Object.assign(box(), { label });
-    }, select: address => inspected.push(address), ...extra };
-  const rows = usage(ui);
-  const labels = [];
+      actions.set(id, { action: () => action(cx), active });
+      return box().child(label);
+    }, select: address => inspected.push(address) };
+  const rows = usage(ui), labels = [], lines = [];
   function collect(node) {
-    if (typeof node.label === 'string') labels.push(node.label);
-    for (const child of node.children ?? []) collect(child);
+    if (typeof node === 'string') { labels.push(node); return; }
+    if (node.styles.has('whitespace_normal')) lines.push(node);
+    node.items.forEach(collect);
   }
   rows.forEach(collect);
-  return { ui, rows, labels, text: labels.join('\n'), actions, inspected };
+  return { ui, actions, lines, text: labels.join('\n'), inspected };
 }
-const order = view => [...view.actions.keys()].filter(id => id.startsWith('usage-inspect-'));
+const click = (v, id) => { assert(v.actions.has(id), id); v.actions.get(id).action(); };
+const settle = async () => { await Promise.all(tasks.splice(0)); };
+const start = (v) => { setUsageActive(v.ui.state, true); tickUsage(v.ui, cx); };
+const rerender = v => view({ ...v.ui, now: Date.now() });
 
-const machines = [
-  session('t1', [worker('root', { cost: 1, tokens: 900, window: 10000 }),
-    worker('child', { parent: 'root', cost: 2, tokens: 8000, window: 10000 })]),
-  session('remote/t1', [worker('remote-root', { tokens: 90 })], { machine: 'dev' }),
-  session('t2', [worker('foreign', { cost: 100 })], { omp: false, title: 'Not OMP' }),
-];
-const fleet = render({ sessions: machines });
-assert.equal(fleet.labels[0], 'Est. $3.00 USD · 2 OMP sessions · 3 reported workers');
-assert.equal(fleet.labels[1], 'Highest context · 90% · 90 / 100 tokens · remote/t1 / remote-root');
-assert.match(fleet.text, /Local machine\n1 session · 2 workers\nEst. \$3.00 USD\n80% peak/);
-assert.match(fleet.text, /dev\n1 session · 1 worker\nEst. \$0.00 USD\n90% peak/);
-assert(!fleet.text.includes('Not OMP'));
-assert(!fleet.text.includes('foreign'));
-assert.match(fleet.text, /not billing/);
-assert.deepEqual(order(fleet), ['usage-inspect-t1', 'usage-inspect-remote/t1']);
-assert(!fleet.text.includes('Own estimated'), 'Workers start collapsed unless selected');
-fleet.actions.get('usage-sort-context')();
-const byContext = render({ sessions: machines, state: fleet.ui.state });
-assert.deepEqual(order(byContext), ['usage-inspect-remote/t1', 'usage-inspect-t1']);
-byContext.actions.get('usage-sort-cost')();
-assert.deepEqual(order(render({ sessions: machines, state: fleet.ui.state })), order(fleet));
+const initial = view({ selected: { machine: 'selected-host' }, machines: [{ name: null }, { name: 'unused-host' }] });
+assert.match(initial.text, /Loading provider limits/);
+assert(initial.actions.get('usage-host-1').active);
+assert(initial.actions.get('usage-mode-overview').active);
+assert.equal(reads.length, 0, 'Rendering does not execute commands');
+start(initial);
+await settle();
+const summary = rerender(initial);
+assert.match(summary.text, /Example · 5h · 20% left/);
+assert.match(summary.text, /53 weeks/);
+assert.match(summary.text, /4 active days/);
+assert(summary.text.includes(history.month));
+click(summary, 'usage-mode-usage');
+assert.equal(reads.length, 1);
+assert.equal(reads[0].machine, 'selected-host');
+assert.equal(reads[0].mode, 'usage');
+for (let i = 0; i < 3; i++) tickUsage(initial.ui, cx);
+click(rerender(initial), 'usage-refresh');
+assert.equal(reads.length, 1, 'Polling and Refresh do not duplicate an in-flight read');
+const capacity = `  capacity: 5h → ${'account capacity/reset details '.repeat(35)}`;
+const report = `Usage · fetched 14s ago\n\nAnthropic — 1 account\n  ● a*** · plan: Team\n      ● Claude 5 Hour   ██░░  50.0% used · resets in 4h\n${capacity}`;
+reads[0].resolve(report);
+await settle();
+const ready = rerender(initial);
+assert.match(ready.text, /██░░  50.0% used/);
+assert(ready.text.includes(capacity), 'Capacity text is not truncated');
+assert(ready.lines.some(node => node.items[0] === ' '), 'Blank report lines remain present');
+assert.equal(ready.lines.find(node => node.items[0] === 'Anthropic — 1 account').styles.get('text_color')[0], t.accent);
+assert(ready.lines.every(node => !node.styles.has('truncate')));
+assert(ready.lines.every(node => node.styles.get('font_family')[0] === 'JetBrains Mono'));
+tickUsage(initial.ui, cx);
+assert.equal(reads.length, 1, 'Completed reports use the existing polling interval');
+click(ready, 'usage-mode-stats');
+assert.equal(reads.at(-1).mode, 'stats');
+assert(rerender(initial).actions.get('usage-mode-stats').active);
+reads.at(-1).resolve('Overall:\n  42 requests\nBy Model:\n  synthetic-model');
+await settle();
+assert.match(rerender(initial).text, /Overall:\n  42 requests\nBy Model:/);
+click(rerender(initial), 'usage-refresh');
+const staleStats = reads.at(-1);
+click(rerender(initial), 'usage-host-2');
+assert.equal(reads.at(-1).machine, 'unused-host', 'Other hosts load only after selection');
+const hostRequest = reads.at(-1);
+staleStats.resolve('OLD HOST REPORT');
+await tasks.splice(0, 1)[0];
+assert(!rerender(initial).text.includes('OLD HOST REPORT'));
+hostRequest.reject(new Error('secret account credential must not appear'));
+await settle();
+assert.match(rerender(initial).text, /Cannot read the native OMP report/);
+assert(!rerender(initial).text.includes('secret'));
+click(rerender(initial), 'usage-refresh');
+reads.at(-1).resolve(' \n');
+await settle();
+assert.match(rerender(initial).text, /No native OMP report available/);
 
-fleet.actions.get('usage-inspect-remote/t1')();
-assert.deepEqual(fleet.inspected, ['remote/t1']);
-fleet.actions.get('usage-workers-t1')();
-const expanded = render({ sessions: machines, state: fleet.ui.state });
-assert.match(expanded.text, /child · test-model/);
-assert.match(expanded.text, /8,000 \/ 10,000 tokens · 80% context warning/);
-assert.match(expanded.text, /Own estimated \$1.00 USD/);
-assert.match(expanded.text, /Own estimated \$2.00 USD/);
-expanded.actions.get('usage-workers-t1')();
-assert(!render({ sessions: machines, state: fleet.ui.state }).text.includes('Own estimated'));
-const selected = render({ sessions: machines, selected: machines[1] });
-assert.match(selected.text, /90 \/ 100 tokens · 90% near exhaustion/);
-assert.match(selected.text, /Own estimated \$0.00 USD/);
-selected.actions.get('usage-workers-remote/t1')();
-assert(!render({ sessions: machines, selected: machines[1], state: selected.ui.state }).text.includes('Own estimated'));
+click(rerender(initial), 'usage-refresh');
+const inactive = reads.at(-1), beforeLeave = notified;
+setUsageActive(initial.ui.state, false);
+inactive.resolve('HIDDEN REPORT');
+await settle();
+assert.equal(notified, beforeLeave, 'An inactive completion does not notify');
+assert(!initial.ui.state.report.includes('HIDDEN REPORT'));
+const count = reads.length;
+tickUsage({ ...initial.ui, now: Date.now() + 120000 }, cx);
+assert.equal(reads.length, count, 'Inactive views do not poll');
+start(initial);
+const resumed = reads.at(-1);
+click(rerender(initial), 'usage-mode-sessions');
+resumed.resolve('SUPERSEDED REPORT');
+await settle();
+assert.match(rerender(initial).text, /No sessions available/);
+assert(!rerender(initial).actions.has('usage-refresh'));
+tickUsage({ ...initial.ui, now: Date.now() + 120000 }, cx);
+assert.equal(reads.at(-1), resumed, 'Sessions mode never polls accounts');
 
-const incomplete = render({ sessions: [
-  session('t1', [], { snapshot: null, reason: 'No OMP feed' }),
-  session('dev/t2', [], { machine: 'dev', snapshot: null, reason: 'Stale OMP feed' }),
-  session('dev/t3', [], { machine: 'dev', snapshot: { updated: now, truncated: true,
-    workers: [worker('root', { cost: 1, tokens: null, window: null })] } }),
-  session('t4', [worker('root', { cost: null, tokens: 0 })]),
-] });
-assert.equal(incomplete.labels[0], 'Est. $1.00 USD · partial · 4 OMP sessions · 2 reported workers');
-assert.match(incomplete.labels[2], /1 cost missing/);
-assert.match(incomplete.labels[2], /1 context missing/);
-assert.match(incomplete.labels[2], /1 missing feed/);
-assert.match(incomplete.labels[2], /1 stale feed/);
-assert.match(incomplete.labels[2], /1 truncated snapshot/);
-assert.match(incomplete.text, /Highest context · 0% · 0 \/ 100 tokens · t4 \/ root/);
-assert.match(incomplete.text, /No OMP feed/);
-assert.match(incomplete.text, /Stale OMP feed/);
-assert(!incomplete.actions.has('usage-workers-t1'));
-
-const unknown = session('t9', [worker('unknown', { cost: null, tokens: null, window: 0 })]);
-const zero = session('t2', [worker('zero')]);
-const tied = session('t1', [worker('zero')]);
-for (const sort of ['cost', 'context']) {
-  assert.deepEqual(order(render({ sessions: [unknown, zero, tied], state: { sort } })),
-    ['usage-inspect-t1', 'usage-inspect-t2', 'usage-inspect-t9']);
-}
-const allUnknown = render({ sessions: [unknown], selected: unknown });
-assert.match(allUnknown.labels[0], /^Estimate unknown/);
-assert.match(allUnknown.text, /Highest context · unknown/);
-assert.match(allUnknown.text, /\? \/ \? tokens · context unknown/);
-assert.match(allUnknown.text, /Own estimated USD unknown/);
-const allZero = render({ sessions: [zero], selected: zero });
-assert.equal(allZero.labels[0], 'Est. $0.00 USD · 1 OMP session · 1 reported worker');
-assert.match(allZero.text, /0 \/ 100 tokens · 0% context/);
-assert(!allZero.labels[0].includes('partial'));
-const precise = session('t1', [worker('root', { cost: 0.123456789, tokens: 12345, window: 20000 })]);
-assert.match(render({ sessions: [precise], selected: precise }).text, /Own estimated \$0.1235 USD/);
-assert.match(render({ sessions: [precise], selected: precise }).text, /12,345 \/ 20,000 tokens/);
-const missingContext = render({ sessions: [session('t1', [worker('root', {cost: 3, tokens: null})])] });
-assert(!missingContext.labels[0].includes('partial'));
-assert.match(missingContext.text, /1 context missing/);
-const emptyWorkers = session('t1');
-assert.match(render({ sessions: [emptyWorkers], selected: emptyWorkers }).text, /No worker usage reported/);
-for (const sessions of [[], [session('t1', [], { omp: false })]]) {
-  const empty = render({ sessions });
-  assert.match(empty.text, /No OMP sessions available/);
-  assert.equal(empty.actions.size, 0);
-}
-console.log('PASS: Usage totals, host grouping, own costs, context, incomplete feeds, zero, sorting and drilldown');
+const other = view({ machines: [{name: 'empty-session-host'}] });
+start(other);
+await settle();
+click(rerender(other), 'usage-mode-usage');
+assert.equal(reads.at(-1).machine, null, 'No sessions defaults to local');
+assert.equal(reads.at(-1).mode, 'usage', 'Watch views keep independent modes');
+assert.match(other.text, /empty-session-host/);
+reads.at(-1).resolve('Local native report');
+await settle();
+assert.match(rerender(other).text, /Local native report/);
+assert.equal(initial.ui.state.mode, 'sessions');
+const session = { address: 't1', machine: null, omp: true, title: 'Synthetic session', status: 'working',
+  snapshot: { updated: Date.now(), workers: [{ id: 'root', parent: null, model: 'fixture-model', status: 'working',
+    cost: 1, tokens: 50, window: 100 }] } };
+const sessions = view({ state: initial.ui.state, sessions: [session], selected: session });
+assert.match(sessions.text, /fixture-model/);
+assert.match(sessions.text, /50 \/ 100 tokens/);
+click(sessions, 'usage-inspect-t1');
+assert.deepEqual(sessions.inspected, ['t1']);
+click(sessions, 'usage-mode-usage');
+assert.equal(reads.at(-1).machine, 'unused-host', 'Sessions mode preserves the explicitly selected report host');
+reads.at(-1).resolve('Restored native report');
+await settle();
+assert.match(rerender(sessions).text, /Restored native report/);
+console.log('PASS: native reports, wrapping, host/mode selection, isolated state, stale reads, safe errors and shipped Sessions view');

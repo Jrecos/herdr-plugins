@@ -2,7 +2,7 @@
 
 # Agents Plus
 
-Keep a session pinned while you move between spaces. Sort the rest by urgency, or group them by space. **$ watch** opens [OMP Watch](../omp-watch/README.md) on Progress. Choose **Usage** beside it to compare estimated costs and context across machines.
+Keep a session pinned while you move between spaces. Sort the rest by urgency, or group them by space. **$ watch** opens [OMP Watch](../omp-watch/README.md) on Progress. Choose **Usage** beside it to check OMP quotas, resets and recorded activity on a machine.
 
 ![Example sidebar with a blocked Orbit release and a completed Ember check](../../assets/agents-plus.png)
 

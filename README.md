@@ -65,11 +65,11 @@ The **Inbox** groups requests by terminal. Here the release worker is asking a q
 ![Timeline showing overlapping Changelog and Compatibility turns](assets/timeline.png)
 
 <details>
-<summary><strong>Check cost and context before starting more workers</strong></summary>
+<summary><strong>Check OMP quotas, reset times and activity</strong></summary>
 
-Open **Usage** in OMP Watch to compare estimated spend and peak context across machines. Sort by cost to find the most expensive session, or by context to find the worker closest to its limit. These estimates cover visible OMP sessions, not your billing history.
+Open **Usage** beside **$ watch** and pick a machine. See which provider quota is closest to its limit, when it resets and how much OMP activity the machine recorded over the past year. **Details** shows the redacted OMP account report. **Stats** shows overall token counts and estimated costs by model.
 
-![Usage comparing estimated spend and peak context across two example machines](assets/usage.png)
+![Usage overview with example provider limits and a 53-week activity calendar](assets/usage.png)
 
 </details>
 

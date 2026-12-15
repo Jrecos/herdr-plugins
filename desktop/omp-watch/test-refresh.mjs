@@ -42,6 +42,9 @@ mock.module('herdr', () => ({
       updated: Date.now() - (feedFailure === 'stale' ? 100000 : 0), workers: [], events: [], ...snapshots.get(on) });
   },
 }));
+mock.module('./usage-report.js', () => ({ readUsage: async () => 'Usage · synthetic report' }));
+mock.module('./usage-activity.js', () => ({ readActivity: async () => ({ today: '2026-12-14', days: [] }) }));
+mock.module('./usage-quotas.js', () => ({ readQuotas: async () => [] }));
 const { default: Watch } = await import('./main.js');
 const watch = new Watch();
 const cx = { spawn: fn => tasks.push(fn(cx)), timer: { after: (_, fn) => timers.push(fn) },
