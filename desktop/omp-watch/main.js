@@ -47,7 +47,7 @@ const age = ms => ms < 60000 ? `${Math.floor(ms / 1000)}s` : ms < 3600000 ? `${M
 
 export default class Watch extends View {
   init(_, cx) {
-    this.tab = 'Progress';
+    this.tab = props()?.tab === 'Usage' ? 'Usage' : 'Progress';
     this.views = {};
     this.cache = new Map();
     this.pending = new Set();

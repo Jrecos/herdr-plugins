@@ -8,7 +8,7 @@ const terms = ['t1', 'relay/t1'].map(address => ({
 const reads = [], labels = [], timers = [], tasks = [];
 const snapshots = new Map();
 const probes = [];
-let relayLayout = 'ready', finish, feedFailure = null, heldRead, elementId;
+let relayLayout = 'ready', finish, feedFailure = null, heldRead, elementId, initialProps = {};
 const buttons = new Map(), copies = [], peeks = [];
 const element = new Proxy({}, { get: (_, method) => value => {
   if (method === 'id') elementId = value;
@@ -25,7 +25,7 @@ mock.module('gpui-base', () => ({ h_flex: () => element, v_flex: () => element, 
 mock.module('herdr', () => ({
   agents: () => [], terminals: () => terms, home: () => '/home/demo', checking: () => true,
   hc: assert.fail, knownAgents: assert.fail, appHome: assert.fail, writeTextFile: assert.fail,
-  closeOverlay() {}, nextCommand() {}, props: () => ({}), run: (...args) => peeks.push(args), window() {},
+  closeOverlay() {}, nextCommand() {}, props: () => initialProps, run: (...args) => peeks.push(args), window() {},
   machines: () => [{name: null, layout: 'ready'}, {name: 'relay', layout: relayLayout}, {name: 'offline', layout: 'unavailable'}],
   async exec(cmd, args, opts) {
     probes.push(opts.on);
@@ -46,7 +46,18 @@ const { default: Watch } = await import('./main.js');
 const watch = new Watch();
 const cx = { spawn: fn => tasks.push(fn(cx)), timer: { after: (_, fn) => timers.push(fn) },
   notify: () => watch.render(), write_to_clipboard: text => copies.push(text) };
+for (const tab of ['Usage', undefined, 'Progress', 'Radar', 'usage', null]) {
+  initialProps = {tab};
+  const opened = new Watch();
+  opened.init({}, cx);
+  assert.equal(opened.tab, tab === 'Usage' ? 'Usage' : 'Progress', 'only a direct Usage open overrides Progress');
+  initialProps = {tab: 'Usage'};
+  opened.render();
+  assert.equal(opened.tab, tab === 'Usage' ? 'Usage' : 'Progress', 'later props do not switch an existing panel on render');
+}
+initialProps = {};
 watch.init({}, cx);
+assert.equal(watch.tab, 'Progress', 'the existing Watch entry still opens Progress');
 watch.views.Spawn = {source: 'previous-session'};
 watch.tab = 'Inspector';
 watch.render();

@@ -67,9 +67,9 @@ The **Inbox** groups requests by terminal. Here the release worker is asking a q
 <details>
 <summary><strong>Check cost and context before starting more workers</strong></summary>
 
-**Usage** sorts sessions by estimated cost or highest context use. A parent's own cost excludes reported child spend so summing the workers doesn't count it twice. Missing numbers stay unknown. These are OMP estimates, not an invoice.
+Open **Usage** in OMP Watch to compare estimated spend and peak context across machines. Sort by cost to find the most expensive session, or by context to find the worker closest to its limit. These estimates cover visible OMP sessions, not your billing history.
 
-![Usage showing estimated cost, context use and the parent worker's counters](assets/usage.png)
+![Usage comparing estimated spend and peak context across two example machines](assets/usage.png)
 
 </details>
 
